@@ -1,0 +1,6 @@
+{
+  "name": "Bitunix Movers",
+  "description": "Monitor en tiempo real de criptomonedas ganadoras de Bitunix Futures con gráficos modificables en segundos e indicadores de TradingView.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
