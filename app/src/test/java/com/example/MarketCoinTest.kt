@@ -176,4 +176,114 @@ class MarketCoinTest {
     assertTrue("Cursor" !in toolLabels)
     assertTrue("Fibonacci" !in toolLabels)
   }
+
+  @Test
+  fun customTimeframes_sortChronologicallyAndComputeAoAdxOn7mCandles() {
+    val m6 = com.example.data.model.ChartTimeframe.createCustom(6, com.example.data.model.TimeframeUnit.MINUTES)
+    val m7 = com.example.data.model.ChartTimeframe.createCustom(7, com.example.data.model.TimeframeUnit.MINUTES)
+    val m8 = com.example.data.model.ChartTimeframe.createCustom(8, com.example.data.model.TimeframeUnit.MINUTES)
+    val unsorted = listOf(
+      com.example.data.model.ChartTimeframe.M15,
+      m8,
+      com.example.data.model.ChartTimeframe.M1,
+      m7,
+      com.example.data.model.ChartTimeframe.M5,
+      m6,
+    )
+    val sortedLabels = unsorted
+      .distinctBy { it.apiValue }
+      .sortedWith(compareBy<com.example.data.model.ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
+      .map { it.displayLabel }
+    assertEquals(listOf("1m", "5m", "6m", "7m", "8m", "15m"), sortedLabels)
+
+    val repo = MarketRepository()
+    val startAligned = 420_000L * 4_000_000L
+    val oneMinBars = (0 until 770).map { i ->
+      val t = startAligned + i * 60_000L
+      val price = 100.0 + i * 0.1
+      KlineCandle(
+        openTimeMillis = t,
+        open = price,
+        high = price + 1.5,
+        low = price - 0.8,
+        close = price + 0.6,
+        volume = 50.0,
+        closeTimeMillis = t + 59_999L,
+      )
+    }
+    val sevenMinBars = repo.aggregateCandles(oneMinBars, m7.secondsPerCandle)
+    assertTrue(sevenMinBars.size >= 100)
+
+    val computed = IndicatorCalculator.computeAll(sevenMinBars, IndicatorConfig.defaultIndicators)
+    val aoHist = computed[0].series.first() as IndicatorSeries.Histogram
+    val adxLine = computed[1].series.first() as IndicatorSeries.Line
+    assertTrue(aoHist.values.count { it != null } >= 50)
+    assertTrue(adxLine.values.count { it != null } >= 50)
+  }
+
+  @Test
+  fun oneMillionPriority_placesOver1MCoinsFirstAndFormatsPlusSign() {
+    val lowVolJump = com.example.data.model.MarketCoin(
+      symbol = "BANUSDT",
+      baseAsset = "BAN",
+      quoteAsset = "USDT",
+      rawLastPrice = "0.05816",
+      lastPrice = 0.05816,
+      quoteVolume = 867_120.0,
+      priceChangePercent = 200.0,
+    )
+    val highVolGainer = com.example.data.model.MarketCoin(
+      symbol = "IOTXUSDT",
+      baseAsset = "IOTX",
+      quoteAsset = "USDT",
+      rawLastPrice = "0.004248",
+      lastPrice = 0.004248,
+      quoteVolume = 13_440_000.0,
+      priceChangePercent = 121.25,
+    )
+    val secondHighVol = com.example.data.model.MarketCoin(
+      symbol = "ALLOUSDT",
+      baseAsset = "ALLO",
+      quoteAsset = "USDT",
+      rawLastPrice = "0.16710",
+      lastPrice = 0.16710,
+      quoteVolume = 4_560_000.0,
+      priceChangePercent = 58.96,
+    )
+    assertEquals("+121.25%", highVolGainer.formattedChangePercent)
+
+    val ranked = listOf(lowVolJump, secondHighVol, highVolGainer).sortedWith(
+      compareByDescending<com.example.data.model.MarketCoin> { it.quoteVolume >= 1_000_000.0 }
+        .thenByDescending { it.priceChangePercent },
+    )
+    assertEquals(listOf("IOTXUSDT", "ALLOUSDT", "BANUSDT"), ranked.map { it.symbol })
+  }
+
+  @Test
+  fun volumeFilterMode_separatesOver1MAndUnder1MCoins() {
+    val over = com.example.data.model.MarketCoin(
+      symbol = "IOTXUSDT",
+      baseAsset = "IOTX",
+      quoteAsset = "USDT",
+      rawLastPrice = "0.004248",
+      lastPrice = 0.004248,
+      quoteVolume = 13_440_000.0,
+      priceChangePercent = 121.25,
+    )
+    val under = com.example.data.model.MarketCoin(
+      symbol = "BANUSDT",
+      baseAsset = "BAN",
+      quoteAsset = "USDT",
+      rawLastPrice = "0.05816",
+      lastPrice = 0.05816,
+      quoteVolume = 867_120.0,
+      priceChangePercent = 22.0,
+    )
+    val all = listOf(over, under)
+    val overFiltered = all.filter { it.quoteVolume >= 1_000_000.0 }
+    val underFiltered = all.filter { it.quoteVolume < 1_000_000.0 }
+    assertEquals(listOf("IOTXUSDT"), overFiltered.map { it.symbol })
+    assertEquals(listOf("BANUSDT"), underFiltered.map { it.symbol })
+    assertEquals(3, com.example.data.model.VolumeFilterMode.entries.size)
+  }
 }

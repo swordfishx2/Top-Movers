@@ -126,7 +126,6 @@ fun CoinChartScreen(
   onAddCustomTimeframe: (Int, TimeframeUnit) -> ChartTimeframe,
   onRemoveCustomTimeframe: (ChartTimeframe) -> Unit,
   onToggleQuickTimeframe: (ChartTimeframe) -> Unit,
-  onMoveQuickTimeframe: (ChartTimeframe, Int) -> Unit,
   onSelectDrawingTool: (DrawingTool) -> Unit,
   onCreateDrawing: (ChartDrawing) -> Unit,
   onUpdateRuler: (ChartDrawing?) -> Unit,
@@ -154,8 +153,8 @@ fun CoinChartScreen(
   }
 
   val fullDateFormatter = remember(timeframe) {
-    val pattern = if (timeframe.isSeconds) "dd MMM HH:mm:ss" else "dd MMM HH:mm"
-    SimpleDateFormat(pattern, Locale.getDefault())
+    val pattern = if (timeframe.isSeconds) "dd MMM h:mm:ss a" else "dd MMM h:mm a"
+    SimpleDateFormat(pattern, Locale.US)
   }
 
   Scaffold(
@@ -318,7 +317,9 @@ fun CoinChartScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             val displayedTimeframes = remember(quickTimeframes, timeframe) {
-              if (timeframe in quickTimeframes) quickTimeframes else listOf(timeframe) + quickTimeframes
+              (quickTimeframes + timeframe)
+                .distinctBy { it.apiValue }
+                .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
             }
             displayedTimeframes.forEach { tf ->
               val isSelected = tf == timeframe
@@ -584,12 +585,73 @@ fun CoinChartScreen(
     }
   }
 
+  ChartModalsHost(
+    timeframe = timeframe,
+    allIndicators = allIndicators,
+    quickTimeframes = quickTimeframes,
+    customTimeframes = customTimeframes,
+    showIndicatorsSheet = showIndicatorsSheet,
+    showTimeframesSheet = showTimeframesSheet,
+    editingIndicator = editingIndicator,
+    paneToMountInto = paneToMountInto,
+    paneSettingsChoices = paneSettingsChoices,
+    onDismissIndicatorsSheet = { showIndicatorsSheet = false },
+    onDismissTimeframesSheet = { showTimeframesSheet = false },
+    onEditIndicator = { editingIndicator = it },
+    onDismissPaneMount = { paneToMountInto = null },
+    onDismissPaneSettings = { paneSettingsChoices = emptyList() },
+    onSelectTimeframe = onSelectTimeframe,
+    onAddIndicator = onAddIndicator,
+    onAddAoAdxCombined = onAddAoAdxCombined,
+    onUpdateIndicator = onUpdateIndicator,
+    onRemoveIndicator = onRemoveIndicator,
+    onToggleIndicatorVisibility = onToggleIndicatorVisibility,
+    onChangeIndicatorPlacement = onChangeIndicatorPlacement,
+    onMountIndicatorOn = onMountIndicatorOn,
+    onUnmountIndicator = onUnmountIndicator,
+    onMoveIndicator = onMoveIndicator,
+    onAddCustomTimeframe = onAddCustomTimeframe,
+    onRemoveCustomTimeframe = onRemoveCustomTimeframe,
+    onToggleQuickTimeframe = onToggleQuickTimeframe,
+  )
+}
+
+@Composable
+internal fun ChartModalsHost(
+  timeframe: ChartTimeframe,
+  allIndicators: List<IndicatorConfig>,
+  quickTimeframes: List<ChartTimeframe>,
+  customTimeframes: List<ChartTimeframe>,
+  showIndicatorsSheet: Boolean,
+  showTimeframesSheet: Boolean,
+  editingIndicator: IndicatorConfig?,
+  paneToMountInto: IndicatorConfig?,
+  paneSettingsChoices: List<IndicatorConfig>,
+  onDismissIndicatorsSheet: () -> Unit,
+  onDismissTimeframesSheet: () -> Unit,
+  onEditIndicator: (IndicatorConfig?) -> Unit,
+  onDismissPaneMount: () -> Unit,
+  onDismissPaneSettings: () -> Unit,
+  onSelectTimeframe: (ChartTimeframe) -> Unit,
+  onAddIndicator: (IndicatorType) -> IndicatorConfig,
+  onAddAoAdxCombined: () -> Unit,
+  onUpdateIndicator: (IndicatorConfig) -> Unit,
+  onRemoveIndicator: (String) -> Unit,
+  onToggleIndicatorVisibility: (String) -> Unit,
+  onChangeIndicatorPlacement: (String, IndicatorPlacement) -> Unit,
+  onMountIndicatorOn: (String, String) -> Unit,
+  onUnmountIndicator: (String) -> Unit,
+  onMoveIndicator: (String, Int) -> Unit,
+  onAddCustomTimeframe: (Int, TimeframeUnit) -> ChartTimeframe,
+  onRemoveCustomTimeframe: (ChartTimeframe) -> Unit,
+  onToggleQuickTimeframe: (ChartTimeframe) -> Unit,
+) {
   if (showIndicatorsSheet) {
     IndicatorsManagerSheet(
       activeIndicators = allIndicators,
       onAddIndicator = { type ->
         val created = onAddIndicator(type)
-        editingIndicator = created
+        onEditIndicator(created)
       },
       onAddAoAdxCombined = onAddAoAdxCombined,
       onToggleVisibility = onToggleIndicatorVisibility,
@@ -597,9 +659,9 @@ fun CoinChartScreen(
       onMountIndicatorOn = onMountIndicatorOn,
       onUnmountIndicator = onUnmountIndicator,
       onMoveIndicator = onMoveIndicator,
-      onEditIndicator = { editingIndicator = it },
+      onEditIndicator = { onEditIndicator(it) },
       onRemoveIndicator = onRemoveIndicator,
-      onDismiss = { showIndicatorsSheet = false },
+      onDismiss = onDismissIndicatorsSheet,
     )
   }
 
@@ -612,8 +674,7 @@ fun CoinChartScreen(
       onAddCustomTimeframe = onAddCustomTimeframe,
       onRemoveCustomTimeframe = onRemoveCustomTimeframe,
       onToggleQuickTimeframe = onToggleQuickTimeframe,
-      onMoveQuickTimeframe = onMoveQuickTimeframe,
-      onDismiss = { showTimeframesSheet = false },
+      onDismiss = onDismissTimeframesSheet,
     )
   }
 
@@ -621,14 +682,13 @@ fun CoinChartScreen(
     PaneIndicatorChooserDialog(
       indicatorsInPane = paneSettingsChoices,
       onSelectIndicator = { chosen ->
-        paneSettingsChoices = emptyList()
-        editingIndicator = chosen
+        onDismissPaneSettings()
+        onEditIndicator(chosen)
       },
-      onDismiss = { paneSettingsChoices = emptyList() },
+      onDismiss = onDismissPaneSettings,
     )
   }
 
-  // Mount another indicator into a sub-pane directly from the pane header Layers icon
   paneToMountInto?.let { targetPane ->
     val candidates = allIndicators.filter {
       it.id != targetPane.id &&
@@ -640,9 +700,9 @@ fun CoinChartScreen(
       titleText = "Montar indicador encima de ${targetPane.titleLabel()}:",
       onSelectTarget = { chosen ->
         onMountIndicatorOn(chosen.id, targetPane.id)
-        paneToMountInto = null
+        onDismissPaneMount()
       },
-      onDismiss = { paneToMountInto = null },
+      onDismiss = onDismissPaneMount,
     )
   }
 
@@ -653,17 +713,17 @@ fun CoinChartScreen(
       otherIndicators = allIndicators.filter { it.id != liveConfig.id },
       onSave = { updated ->
         onUpdateIndicator(updated)
-        editingIndicator = null
+        onEditIndicator(null)
       },
       onMountOn = { targetId ->
         onMountIndicatorOn(liveConfig.id, targetId)
-        editingIndicator = null
+        onEditIndicator(null)
       },
       onRemove = {
         onRemoveIndicator(liveConfig.id)
-        editingIndicator = null
+        onEditIndicator(null)
       },
-      onDismiss = { editingIndicator = null },
+      onDismiss = { onEditIndicator(null) },
     )
   }
 }
@@ -689,15 +749,7 @@ private fun DrawingToolsToolbar(
   ) {
     DrawingTool.entries.forEach { tool ->
       val selected = tool == activeTool
-      val icon = when (tool) {
-        DrawingTool.PAN -> Icons.Rounded.OpenWith
-        DrawingTool.ZOOM -> Icons.Rounded.ZoomIn
-        DrawingTool.RULER -> Icons.Rounded.Straighten
-        DrawingTool.TREND_LINE -> Icons.Rounded.Timeline
-        DrawingTool.HORIZONTAL_LINE -> Icons.Rounded.HorizontalRule
-        DrawingTool.RAY -> Icons.Rounded.TrendingUp
-        DrawingTool.RECTANGLE -> Icons.Rounded.CropSquare
-      }
+      val icon = drawingToolIcon(tool)
       val bgColor = if (selected) marketColors.accentCyanTint else marketColors.tabSurface
       val borderColor = if (selected) marketColors.accentCyan else marketColors.border
       val contentColor = if (selected) marketColors.accentCyan else marketColors.textSecondary
@@ -784,8 +836,20 @@ private fun DrawingToolsToolbar(
   }
 }
 
+internal fun drawingToolIcon(tool: DrawingTool): androidx.compose.ui.graphics.vector.ImageVector {
+  return when (tool) {
+    DrawingTool.PAN -> Icons.Rounded.OpenWith
+    DrawingTool.ZOOM -> Icons.Rounded.ZoomIn
+    DrawingTool.RULER -> Icons.Rounded.Straighten
+    DrawingTool.TREND_LINE -> Icons.Rounded.Timeline
+    DrawingTool.HORIZONTAL_LINE -> Icons.Rounded.HorizontalRule
+    DrawingTool.RAY -> Icons.Rounded.TrendingUp
+    DrawingTool.RECTANGLE -> Icons.Rounded.CropSquare
+  }
+}
+
 @Composable
-private fun OhlcItem(
+internal fun OhlcItem(
   label: String,
   value: String,
   valueColor: androidx.compose.ui.graphics.Color,
@@ -812,7 +876,7 @@ private fun OhlcItem(
 }
 
 @Composable
-private fun ChartToolbarIconButton(
+internal fun ChartToolbarIconButton(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   contentDescription: String,
   selected: Boolean,
@@ -843,7 +907,7 @@ private fun ChartToolbarIconButton(
 }
 
 @Composable
-private fun MiniNavIcon(
+internal fun MiniNavIcon(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   contentDescription: String,
   onClick: () -> Unit,

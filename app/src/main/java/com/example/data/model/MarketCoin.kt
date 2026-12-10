@@ -26,6 +26,12 @@ enum class ChangeWindow(val label: String) {
   H24("24H"),
 }
 
+enum class VolumeFilterMode {
+  ALL,
+  OVER_1M,
+  UNDER_1M,
+}
+
 enum class TimeframeUnit(val suffix: String, val displaySuffix: String, val secondsMultiplier: Int) {
   SECONDS("s", "s", 1),
   MINUTES("m", "m", 60),
@@ -155,7 +161,10 @@ data class MarketCoin(
     get() = formatCompactVolume(quoteVolume)
 
   val formattedChangePercent: String
-    get() = String.format(Locale.US, "%.2f%%", priceChangePercent)
+    get() {
+      val prefix = if (priceChangePercent > 0.0) "+" else ""
+      return String.format(Locale.US, "%s%.2f%%", prefix, priceChangePercent)
+    }
 }
 
 object BinanceSymbolParser {

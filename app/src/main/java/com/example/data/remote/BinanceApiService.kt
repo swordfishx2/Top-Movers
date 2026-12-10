@@ -24,6 +24,7 @@ interface BinanceApiService {
     @Query("symbol") symbol: String,
     @Query("interval") interval: String,
     @Query("limit") limit: Int = 200,
+    @Query("endTime") endTime: Long? = null,
     @Query("type") type: String = "LAST_PRICE",
   ): BitunixKlineResponse
 
@@ -33,6 +34,7 @@ interface BinanceApiService {
     @Query("symbol") symbol: String,
     @Query("interval") interval: String,
     @Query("limit") limit: Int = 1000,
+    @Query("endTime") endTime: Long? = null,
   ): ResponseBody
 
   @GET

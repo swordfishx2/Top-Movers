@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,11 +34,11 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerticalAlignCenter
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -153,12 +154,12 @@ fun MultiPaneTradingChart(
 
   val timeFormatter = remember(timeframe) {
     val pattern = when {
-      timeframe.isSeconds -> "HH:mm:ss"
+      timeframe.isSeconds -> "h:mm:ss a"
       timeframe.secondsPerCandle >= 86_400 -> "dd/MM"
-      timeframe.secondsPerCandle >= 14_400 -> "dd/MM HH:mm"
-      else -> "HH:mm"
+      timeframe.secondsPerCandle >= 14_400 -> "dd/MM h:mm a"
+      else -> "h:mm a"
     }
-    SimpleDateFormat(pattern, Locale.getDefault())
+    SimpleDateFormat(pattern, Locale.US)
   }
 
   val inspectedLocalIndex = remember(inspectedGlobalIndex, startInclusive, visibleCandles.size) {
@@ -167,8 +168,8 @@ fun MultiPaneTradingChart(
     if (local in visibleCandles.indices) local else null
   }
 
-  val paneHeight = remember(topPaneGroups.size, bottomPaneGroups.size) {
-    val totalSubPanes = topPaneGroups.size + bottomPaneGroups.size
+  val totalSubPanes = topPaneGroups.size + bottomPaneGroups.size
+  val defaultPaneHeight = remember(totalSubPanes) {
     when {
       totalSubPanes <= 2 -> 108.dp
       totalSubPanes <= 4 -> 86.dp
@@ -176,11 +177,24 @@ fun MultiPaneTradingChart(
     }
   }
 
-  Column(
+  BoxWithConstraints(
     modifier = modifier
       .fillMaxSize()
       .background(marketColors.background),
   ) {
+    val paneHeight = if (totalSubPanes > 0 && maxHeight > 0.dp) {
+      val maxSubPanesTotal = maxHeight * 0.44f
+      val perPaneLimit = maxSubPanesTotal / totalSubPanes
+      minOf(defaultPaneHeight, perPaneLimit).coerceAtLeast(48.dp)
+    } else {
+      defaultPaneHeight
+    }
+
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .background(marketColors.background),
+    ) {
     // 1. TOP INDICATOR PANES
     topPaneGroups.forEach { group ->
       val primary = group.first()
@@ -374,6 +388,7 @@ fun MultiPaneTradingChart(
           .fillMaxWidth()
           .height(paneHeight),
       )
+    }
     }
   }
 }
@@ -835,7 +850,10 @@ private fun MainPriceCanvas(
         textLayoutResult = measured,
         topLeft = Offset(
           x = leftPadding + plotWidth + 5.dp.toPx(),
-          y = (y - measured.size.height / 2f).coerceIn(0f, size.height - bottomAxisHeight),
+          y = (y - measured.size.height / 2f).coerceIn(
+            0f,
+            (size.height - bottomAxisHeight).coerceAtLeast(0f),
+          ),
         ),
       )
     }
@@ -857,7 +875,7 @@ private fun MainPriceCanvas(
         topLeft = Offset(
           x = (x - measuredTime.size.width / 2f).coerceIn(
             leftPadding,
-            leftPadding + plotWidth - measuredTime.size.width,
+            (leftPadding + plotWidth - measuredTime.size.width).coerceAtLeast(leftPadding),
           ),
           y = topPadding + plotHeight + 3.dp.toPx(),
         ),
@@ -1048,7 +1066,10 @@ private fun MainPriceCanvas(
         val label = formatNumericPrice(hLine.end.price)
         val measured = textMeasurer.measure(label, currentPriceTagStyle)
         val tagH = measured.size.height + 4.dp.toPx()
-        val tagY = (y - tagH / 2f).coerceIn(topPadding, topPadding + plotHeight - tagH)
+        val tagY = (y - tagH / 2f).coerceIn(
+          topPadding,
+          (topPadding + plotHeight - tagH).coerceAtLeast(topPadding),
+        )
         drawRoundRect(
           color = Color(hLine.colorHex),
           topLeft = Offset(leftPadding + plotWidth + 3.dp.toPx(), tagY),
@@ -1077,7 +1098,10 @@ private fun MainPriceCanvas(
     val latestLabel = formatNumericPrice(latestCandle.close)
     val measuredLatest = textMeasurer.measure(latestLabel, currentPriceTagStyle)
     val tagHeight = measuredLatest.size.height + 6.dp.toPx()
-    val tagY = (currentY - tagHeight / 2f).coerceIn(topPadding, topPadding + plotHeight - tagHeight)
+    val tagY = (currentY - tagHeight / 2f).coerceIn(
+      topPadding,
+      (topPadding + plotHeight - tagHeight).coerceAtLeast(topPadding),
+    )
     drawRoundRect(
       color = currentColor,
       topLeft = Offset(leftPadding + plotWidth + 3.dp.toPx(), tagY),
@@ -1474,82 +1498,98 @@ private fun IndicatorPaneBlock(
           onClick = onRequestMount,
         )
 
-        Box {
-          PaneMicroAction(
-            icon = Icons.Rounded.MoreVert,
-            contentDescription = "Más opciones del panel",
-            onClick = { menuExpanded = true },
+        PaneMicroAction(
+          icon = Icons.Rounded.MoreVert,
+          contentDescription = "Más opciones del panel",
+          onClick = { menuExpanded = true },
+        )
+      }
+    }
+
+    if (menuExpanded) {
+      AlertDialog(
+        onDismissRequest = { menuExpanded = false },
+        containerColor = marketColors.headerBackground,
+        title = {
+          Text(
+            text = "Opciones del panel",
+            color = marketColors.textPrimary,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.5.sp,
           )
-          DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            containerColor = marketColors.headerBackground,
-          ) {
+        },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (groupIndicators.size > 1) {
-              DropdownMenuItem(
-                text = { Text("Separar indicadores", color = marketColors.starGold, fontSize = 13.sp) },
-                leadingIcon = {
-                  Icon(Icons.Rounded.CallSplit, contentDescription = null, tint = marketColors.starGold)
-                },
+              PaneOptionRow(
+                icon = Icons.Rounded.CallSplit,
+                label = "Separar indicadores",
+                tint = marketColors.starGold,
                 onClick = {
                   menuExpanded = false
                   onSplitPane()
                 },
               )
             }
-            DropdownMenuItem(
-              text = { Text(otherSideLabel, color = marketColors.textPrimary, fontSize = 13.sp) },
-              leadingIcon = {
-                Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = marketColors.textSecondary)
-              },
+            PaneOptionRow(
+              icon = Icons.Rounded.ArrowUpward,
+              label = otherSideLabel,
+              tint = marketColors.textPrimary,
               onClick = {
                 menuExpanded = false
                 onMoveOtherSide()
               },
             )
-            DropdownMenuItem(
-              text = { Text("Mover sobre gráfico", color = marketColors.textPrimary, fontSize = 13.sp) },
-              leadingIcon = {
-                Icon(Icons.Rounded.VerticalAlignCenter, contentDescription = null, tint = marketColors.textSecondary)
-              },
+            PaneOptionRow(
+              icon = Icons.Rounded.VerticalAlignCenter,
+              label = "Mover sobre gráfico",
+              tint = marketColors.textPrimary,
               onClick = {
                 menuExpanded = false
                 onMoveToOverlay()
               },
             )
-            DropdownMenuItem(
-              text = { Text("Subir orden", color = marketColors.textPrimary, fontSize = 13.sp) },
-              leadingIcon = {
-                Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = marketColors.textSecondary)
-              },
+            PaneOptionRow(
+              icon = Icons.Rounded.ArrowUpward,
+              label = "Subir orden",
+              tint = marketColors.textPrimary,
               onClick = {
                 menuExpanded = false
                 onMoveUp()
               },
             )
-            DropdownMenuItem(
-              text = { Text("Bajar orden", color = marketColors.textPrimary, fontSize = 13.sp) },
-              leadingIcon = {
-                Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = marketColors.textSecondary)
-              },
+            PaneOptionRow(
+              icon = Icons.Rounded.ArrowDownward,
+              label = "Bajar orden",
+              tint = marketColors.textPrimary,
               onClick = {
                 menuExpanded = false
                 onMoveDown()
               },
             )
-            DropdownMenuItem(
-              text = { Text("Quitar del panel", color = marketColors.lossPill, fontSize = 13.sp) },
-              leadingIcon = {
-                Icon(Icons.Rounded.Close, contentDescription = null, tint = marketColors.lossPill)
-              },
+            PaneOptionRow(
+              icon = Icons.Rounded.Close,
+              label = "Quitar del panel",
+              tint = marketColors.lossPill,
               onClick = {
                 menuExpanded = false
                 onRemove()
               },
             )
           }
-        }
-      }
+        },
+        confirmButton = {
+          TextButton(onClick = { menuExpanded = false }) {
+            Text(
+              text = "Cerrar",
+              color = marketColors.accentCyan,
+              fontFamily = InterFontFamily,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        },
+      )
     }
 
     // Shared Canvas for all stacked indicators in this paneGroup (with finger pan, pinch zoom + crosshair sync!)
@@ -1757,6 +1797,38 @@ private fun PaneMicroAction(
   }
 }
 
+@Composable
+private fun PaneOptionRow(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  tint: Color,
+  onClick: () -> Unit,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(6.dp))
+      .clickable { onClick() }
+      .padding(horizontal = 8.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = tint,
+      modifier = Modifier.size(18.dp),
+    )
+    Text(
+      text = label,
+      color = tint,
+      fontFamily = InterFontFamily,
+      fontWeight = FontWeight.Medium,
+      fontSize = 14.sp,
+    )
+  }
+}
+
 private fun DrawScope.drawLineSeries(
   series: IndicatorSeries.Line,
   startInclusive: Int,
@@ -1767,21 +1839,43 @@ private fun DrawScope.drawLineSeries(
 ) {
   val path = Path()
   var started = false
+  var segmentPointCount = 0
+  var lastPoint: Offset? = null
   for (g in startInclusive until endExclusive) {
     val value = series.values.getOrNull(g)
     if (value == null) {
+      if (segmentPointCount == 1 && lastPoint != null) {
+        drawCircle(
+          color = Color(series.colorHex),
+          radius = (series.strokeWidthDp * 1.1f).dp.toPx(),
+          center = lastPoint,
+        )
+      }
       started = false
+      segmentPointCount = 0
+      lastPoint = null
       continue
     }
     val localIdx = g - startInclusive
     val x = leftPadding + localIdx * stepWidth + stepWidth / 2f
     val y = valueToY(value)
+    val pt = Offset(x, y)
     if (!started) {
       path.moveTo(x, y)
       started = true
+      segmentPointCount = 1
     } else {
       path.lineTo(x, y)
+      segmentPointCount++
     }
+    lastPoint = pt
+  }
+  if (segmentPointCount == 1 && lastPoint != null) {
+    drawCircle(
+      color = Color(series.colorHex),
+      radius = (series.strokeWidthDp * 1.1f).dp.toPx(),
+      center = lastPoint,
+    )
   }
   drawPath(
     path = path,

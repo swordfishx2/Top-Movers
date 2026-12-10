@@ -18,6 +18,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
@@ -43,6 +44,7 @@ fun CoinAvatar(
   baseAsset: String,
   iconUrl: String,
   modifier: Modifier = Modifier,
+  size: Dp = 28.dp,
 ) {
   val marketColors = LocalMarketColors.current
   val context = LocalContext.current
@@ -55,8 +57,8 @@ fun CoinAvatar(
 
   Box(
     modifier = modifier
-      .size(28.dp)
-      .clip(RoundedCornerShape(7.dp))
+      .size(size)
+      .clip(RoundedCornerShape(size * 0.25f))
       .background(marketColors.textPrimary),
     contentAlignment = Alignment.Center,
   ) {

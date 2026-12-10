@@ -1099,7 +1099,6 @@ fun TimeframeCustomizerSheet(
   onAddCustomTimeframe: (Int, TimeframeUnit) -> ChartTimeframe,
   onRemoveCustomTimeframe: (ChartTimeframe) -> Unit,
   onToggleQuickTimeframe: (ChartTimeframe) -> Unit,
-  onMoveQuickTimeframe: (ChartTimeframe, Int) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val marketColors = LocalMarketColors.current
@@ -1108,7 +1107,14 @@ fun TimeframeCustomizerSheet(
   var selectedUnit by remember { mutableStateOf(TimeframeUnit.SECONDS) }
 
   val allKnownTimeframes = remember(customTimeframes) {
-    (ChartTimeframe.presets + customTimeframes).distinctBy { it.apiValue }
+    (ChartTimeframe.presets + customTimeframes)
+      .distinctBy { it.apiValue }
+      .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
+  }
+  val sortedQuickTimeframes = remember(quickTimeframes) {
+    quickTimeframes
+      .distinctBy { it.apiValue }
+      .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
   }
 
   ModalBottomSheet(
@@ -1280,7 +1286,7 @@ fun TimeframeCustomizerSheet(
       ) {
         item {
           Text(
-            text = "En acceso directo (${quickTimeframes.size}) — toca para usar o reordenar",
+            text = "En acceso directo (${sortedQuickTimeframes.size}) — ordenadas por duración",
             color = marketColors.accentCyan,
             fontFamily = InterFontFamily,
             fontWeight = FontWeight.SemiBold,
@@ -1288,7 +1294,7 @@ fun TimeframeCustomizerSheet(
           )
         }
 
-        items(quickTimeframes, key = { "pinned_${it.apiValue}" }) { tf ->
+        items(sortedQuickTimeframes, key = { "pinned_${it.apiValue}" }) { tf ->
           val isCurrent = tf.apiValue == currentTimeframe.apiValue
           Row(
             modifier = Modifier
@@ -1353,28 +1359,6 @@ fun TimeframeCustomizerSheet(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-              IconButton(
-                onClick = { onMoveQuickTimeframe(tf, -1) },
-                modifier = Modifier.size(30.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.ArrowUpward,
-                  contentDescription = "Subir",
-                  tint = marketColors.textSecondary,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
-              IconButton(
-                onClick = { onMoveQuickTimeframe(tf, 1) },
-                modifier = Modifier.size(30.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.ArrowDownward,
-                  contentDescription = "Bajar",
-                  tint = marketColors.textSecondary,
-                  modifier = Modifier.size(16.dp),
-                )
-              }
               if (tf.isCustom) {
                 IconButton(
                   onClick = { onRemoveCustomTimeframe(tf) },

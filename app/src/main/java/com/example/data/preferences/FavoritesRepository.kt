@@ -7,10 +7,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.ChangeWindow
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.IndicatorConfig
 import com.example.data.model.IndicatorPlacement
 import com.example.data.model.IndicatorType
+import com.example.data.model.VolumeFilterMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -25,6 +27,18 @@ class FavoritesRepository(private val context: Context) {
   private val indicatorsKey = stringPreferencesKey("chart_indicators_v2")
   private val quickTimeframesKey = stringPreferencesKey("quick_access_timeframes_v2")
   private val customTimeframesKey = stringPreferencesKey("custom_timeframes_v1")
+  private val changeWindowKey = stringPreferencesKey("selected_change_window_v1")
+  private val volumeFilterKey = stringPreferencesKey("selected_volume_filter_v1")
+
+  val selectedChangeWindow: Flow<ChangeWindow> = context.favoritesDataStore.data.map { prefs ->
+    val raw = prefs[changeWindowKey]
+    ChangeWindow.entries.firstOrNull { it.name == raw } ?: ChangeWindow.H24
+  }
+
+  val selectedVolumeFilter: Flow<VolumeFilterMode> = context.favoritesDataStore.data.map { prefs ->
+    val raw = prefs[volumeFilterKey]
+    VolumeFilterMode.entries.firstOrNull { it.name == raw } ?: VolumeFilterMode.ALL
+  }
 
   val favoriteSymbols: Flow<Set<String>> = context.favoritesDataStore.data.map { prefs ->
     prefs[favoritesKey] ?: emptySet()
@@ -43,6 +57,7 @@ class FavoritesRepository(private val context: Context) {
     } else {
       val parsed = raw.split(",").mapNotNull { ChartTimeframe.fromApiValue(it.trim()) }
         .distinctBy { it.apiValue }
+        .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
       parsed.ifEmpty { ChartTimeframe.defaultQuickAccess }
     }
   }
@@ -54,6 +69,7 @@ class FavoritesRepository(private val context: Context) {
     } else {
       raw.split(",").mapNotNull { ChartTimeframe.fromApiValue(it.trim()) }
         .distinctBy { it.apiValue }
+        .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
     }
   }
 
@@ -71,16 +87,33 @@ class FavoritesRepository(private val context: Context) {
   }
 
   suspend fun saveQuickAccessTimeframes(timeframes: List<ChartTimeframe>) {
-    val clean = timeframes.distinctBy { it.apiValue }.ifEmpty { ChartTimeframe.defaultQuickAccess }
+    val clean = timeframes
+      .distinctBy { it.apiValue }
+      .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
+      .ifEmpty { ChartTimeframe.defaultQuickAccess }
     context.favoritesDataStore.edit { prefs ->
       prefs[quickTimeframesKey] = clean.joinToString(",") { it.apiValue }
     }
   }
 
   suspend fun saveCustomTimeframes(timeframes: List<ChartTimeframe>) {
-    val clean = timeframes.distinctBy { it.apiValue }
+    val clean = timeframes
+      .distinctBy { it.apiValue }
+      .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
     context.favoritesDataStore.edit { prefs ->
       prefs[customTimeframesKey] = clean.joinToString(",") { it.apiValue }
+    }
+  }
+
+  suspend fun saveChangeWindow(window: ChangeWindow) {
+    context.favoritesDataStore.edit { prefs ->
+      prefs[changeWindowKey] = window.name
+    }
+  }
+
+  suspend fun saveVolumeFilter(mode: VolumeFilterMode) {
+    context.favoritesDataStore.edit { prefs ->
+      prefs[volumeFilterKey] = mode.name
     }
   }
 

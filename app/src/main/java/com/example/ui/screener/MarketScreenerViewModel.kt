@@ -18,6 +18,7 @@ import com.example.data.model.MarketCoin
 import com.example.data.model.RankingMode
 import com.example.data.model.SortColumn
 import com.example.data.model.TimeframeUnit
+import com.example.data.model.VolumeFilterMode
 import com.example.data.model.formatNumericPrice
 import com.example.data.preferences.FavoritesRepository
 import com.example.data.repository.MarketRepository
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -64,11 +66,13 @@ data class MarketScreenerUiState(
   val sortColumn: SortColumn = SortColumn.CHANGE,
   val changeSortMode: ChangeSortMode = ChangeSortMode.GAINERS_FIRST,
   val changeWindow: ChangeWindow = ChangeWindow.H24,
+  val volumeFilter: VolumeFilterMode = VolumeFilterMode.ALL,
   val pairAscending: Boolean = true,
   val volumeDescending: Boolean = true,
   val selectedSymbol: String? = null,
   val lastUpdatedTime: String = "",
   val activeChart: CoinChartUiState? = null,
+  val wasInLandscape: Boolean = false,
   val indicators: List<IndicatorConfig> = IndicatorConfig.defaultIndicators,
   val quickTimeframes: List<ChartTimeframe> = ChartTimeframe.defaultQuickAccess,
   val customTimeframes: List<ChartTimeframe> = emptyList(),
@@ -82,6 +86,7 @@ private data class ScreenerFilterState(
   val sortColumn: SortColumn = SortColumn.CHANGE,
   val changeSortMode: ChangeSortMode = ChangeSortMode.GAINERS_FIRST,
   val changeWindow: ChangeWindow = ChangeWindow.H24,
+  val volumeFilter: VolumeFilterMode = VolumeFilterMode.ALL,
   val pairAscending: Boolean = true,
   val volumeDescending: Boolean = true,
   val selectedSymbol: String? = null,
@@ -126,9 +131,10 @@ class MarketScreenerViewModel(
   private val filterState = MutableStateFlow(ScreenerFilterState())
   private val chartState = MutableStateFlow(ChartSessionState())
   private val drawingState = MutableStateFlow(ChartDrawingSessionState())
+  private val wasLandscapeState = MutableStateFlow(false)
   private var secondsStreamJob: Job? = null
 
-  private val timeFormatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+  private val timeFormatter = SimpleDateFormat("h:mm:ss a", Locale.US)
 
   private val preferencesFlow = combine(
     favoritesRepository.favoriteSymbols,
@@ -144,13 +150,20 @@ class MarketScreenerViewModel(
     )
   }
 
+  private val chartAndDrawingFlow = combine(
+    chartState,
+    drawingState,
+    wasLandscapeState,
+  ) { chart, drawings, wasInLandscape ->
+    Triple(chart, drawings, wasInLandscape)
+  }
+
   val uiState: StateFlow<MarketScreenerUiState> = combine(
     feedState,
     filterState,
     preferencesFlow,
-    chartState,
-    drawingState,
-  ) { feed, filter, prefs, chart, drawings ->
+    chartAndDrawingFlow,
+  ) { feed, filter, prefs, (chart, drawings, wasInLandscape) ->
     val visible = computeVisibleCoins(feed.allCoins, filter, prefs.favorites)
     val latestChartCoin = chart.activeCoin?.let { current ->
       feed.allCoins.firstOrNull { it.symbol == current.symbol } ?: current
@@ -174,10 +187,12 @@ class MarketScreenerViewModel(
       sortColumn = filter.sortColumn,
       changeSortMode = filter.changeSortMode,
       changeWindow = filter.changeWindow,
+      volumeFilter = filter.volumeFilter,
       pairAscending = filter.pairAscending,
       volumeDescending = filter.volumeDescending,
       selectedSymbol = filter.selectedSymbol,
       lastUpdatedTime = feed.lastUpdatedTime,
+      wasInLandscape = wasInLandscape,
       indicators = prefs.indicators,
       quickTimeframes = prefs.quickTimeframes,
       customTimeframes = prefs.customTimeframes,
@@ -208,6 +223,16 @@ class MarketScreenerViewModel(
 
   private fun startLivePolling() {
     viewModelScope.launch {
+      val savedWindow = runCatching {
+        favoritesRepository.selectedChangeWindow.first()
+      }.getOrDefault(ChangeWindow.H24)
+      filterState.update {
+        it.copy(
+          changeWindow = savedWindow,
+          volumeFilter = VolumeFilterMode.ALL,
+        )
+      }
+
       loadMarketData(isManualRefresh = false)
       while (isActive) {
         delay(5_000L)
@@ -278,6 +303,15 @@ class MarketScreenerViewModel(
       loadChartKlines(coin.symbol, timeframe, showLoading = true)
     }
     restartSecondsLiveStream(coin.symbol, timeframe)
+  }
+
+  fun onOrientationChanged(isLandscape: Boolean) {
+    if (isLandscape) {
+      wasLandscapeState.value = true
+    } else if (wasLandscapeState.value) {
+      wasLandscapeState.value = false
+      closeCoinChart()
+    }
   }
 
   fun closeCoinChart() {
@@ -398,7 +432,7 @@ class MarketScreenerViewModel(
               closeTimeMillis = bucketStart + bucketMs - 1L,
             ),
           )
-          if (currentCandles.size > 200) {
+          if (currentCandles.size > 250) {
             currentCandles.removeAt(0)
           }
         }
@@ -632,25 +666,33 @@ class MarketScreenerViewModel(
 
   // --- Quick-Access & Custom Timeframes Customization ---
 
+  private fun List<ChartTimeframe>.sortedChronologically(): List<ChartTimeframe> {
+    return distinctBy { it.apiValue }
+      .sortedWith(compareBy<ChartTimeframe> { it.secondsPerCandle }.thenBy { it.apiValue })
+  }
+
   fun addCustomTimeframe(amount: Int, unit: TimeframeUnit): ChartTimeframe {
     val created = ChartTimeframe.createCustom(amount, unit)
     val currentCustom = uiState.value.customTimeframes
     val currentQuick = uiState.value.quickTimeframes
     viewModelScope.launch {
-      if (created !in ChartTimeframe.presets && created !in currentCustom) {
-        favoritesRepository.saveCustomTimeframes(currentCustom + created)
+      if (created !in ChartTimeframe.presets && currentCustom.none { it.apiValue == created.apiValue }) {
+        favoritesRepository.saveCustomTimeframes((currentCustom + created).sortedChronologically())
       }
-      if (created !in currentQuick) {
-        favoritesRepository.saveQuickAccessTimeframes(currentQuick + created)
+      if (currentQuick.none { it.apiValue == created.apiValue }) {
+        favoritesRepository.saveQuickAccessTimeframes((currentQuick + created).sortedChronologically())
       }
     }
     return created
   }
 
   fun removeCustomTimeframe(timeframe: ChartTimeframe) {
-    val nextCustom = uiState.value.customTimeframes.filterNot { it.apiValue == timeframe.apiValue }
+    val nextCustom = uiState.value.customTimeframes
+      .filterNot { it.apiValue == timeframe.apiValue }
+      .sortedChronologically()
     val nextQuick = uiState.value.quickTimeframes
       .filterNot { it.apiValue == timeframe.apiValue }
+      .sortedChronologically()
       .ifEmpty { listOf(ChartTimeframe.M15) }
     viewModelScope.launch {
       favoritesRepository.saveCustomTimeframes(nextCustom)
@@ -663,28 +705,17 @@ class MarketScreenerViewModel(
 
   fun toggleQuickTimeframe(timeframe: ChartTimeframe) {
     val current = uiState.value.quickTimeframes.toMutableList()
-    if (timeframe in current) {
+    val exists = current.any { it.apiValue == timeframe.apiValue }
+    if (exists) {
       if (current.size > 1) {
-        current.remove(timeframe)
+        current.removeAll { it.apiValue == timeframe.apiValue }
       }
     } else {
       current.add(timeframe)
     }
+    val sorted = current.sortedChronologically()
     viewModelScope.launch {
-      favoritesRepository.saveQuickAccessTimeframes(current)
-    }
-  }
-
-  fun moveQuickTimeframe(timeframe: ChartTimeframe, delta: Int) {
-    val list = uiState.value.quickTimeframes.toMutableList()
-    val index = list.indexOf(timeframe)
-    if (index < 0) return
-    val target = (index + delta).coerceIn(0, list.lastIndex)
-    if (target == index) return
-    val item = list.removeAt(index)
-    list.add(target, item)
-    viewModelScope.launch {
-      favoritesRepository.saveQuickAccessTimeframes(list)
+      favoritesRepository.saveQuickAccessTimeframes(sorted)
     }
   }
 
@@ -706,7 +737,16 @@ class MarketScreenerViewModel(
     if (filterState.value.changeWindow == window) return
     filterState.update { it.copy(changeWindow = window) }
     viewModelScope.launch {
+      favoritesRepository.saveChangeWindow(window)
       loadMarketData(isManualRefresh = true)
+    }
+  }
+
+  fun selectVolumeFilter(mode: VolumeFilterMode) {
+    val nextMode = if (filterState.value.volumeFilter == mode) VolumeFilterMode.ALL else mode
+    filterState.update { it.copy(volumeFilter = nextMode) }
+    viewModelScope.launch {
+      favoritesRepository.saveVolumeFilter(nextMode)
     }
   }
 
@@ -783,6 +823,13 @@ class MarketScreenerViewModel(
 
     val filtered = allCoins.asSequence()
       .filter { coin ->
+        when (filter.volumeFilter) {
+          VolumeFilterMode.ALL -> true
+          VolumeFilterMode.OVER_1M -> coin.quoteVolume >= 1_000_000.0
+          VolumeFilterMode.UNDER_1M -> coin.quoteVolume < 1_000_000.0
+        }
+      }
+      .filter { coin ->
         if (filter.favoritesOnly) coin.symbol in favorites else true
       }
       .filter { coin ->
@@ -800,11 +847,13 @@ class MarketScreenerViewModel(
         else filtered.sortedBy { it.quoteVolume }
       }
       SortColumn.CHANGE -> {
-        when (filter.changeSortMode) {
-          ChangeSortMode.GAINERS_FIRST -> filtered.sortedByDescending { it.priceChangePercent }
-          ChangeSortMode.LOSERS_FIRST -> filtered.sortedBy { it.priceChangePercent }
-          ChangeSortMode.BIGGEST_MOVE -> filtered.sortedByDescending { abs(it.priceChangePercent) }
+        val priorityComparator = compareByDescending<MarketCoin> { it.quoteVolume >= 1_000_000.0 }
+        val comparator = when (filter.changeSortMode) {
+          ChangeSortMode.GAINERS_FIRST -> priorityComparator.thenByDescending { it.priceChangePercent }
+          ChangeSortMode.LOSERS_FIRST -> priorityComparator.thenBy { it.priceChangePercent }
+          ChangeSortMode.BIGGEST_MOVE -> priorityComparator.thenByDescending { abs(it.priceChangePercent) }
         }
+        filtered.sortedWith(comparator)
       }
     }
 

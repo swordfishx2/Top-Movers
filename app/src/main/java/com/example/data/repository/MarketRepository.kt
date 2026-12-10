@@ -60,9 +60,16 @@ class MarketRepository(
     baseCoins: List<MarketCoin>,
     window: ChangeWindow,
   ): List<MarketCoin> = coroutineScope {
-    val topByVolume = baseCoins.sortedByDescending { it.quoteVolume }.take(55)
+    val oneMillionCoins = baseCoins
+      .filter { it.quoteVolume >= 1_000_000.0 }
+      .sortedByDescending { it.quoteVolume }
+      .take(120)
+    val underMillionActive = baseCoins
+      .filter { it.quoteVolume < 1_000_000.0 }
+      .sortedByDescending { it.quoteVolume }
+      .take(40)
     val topByMove = baseCoins.sortedByDescending { kotlin.math.abs(it.priceChangePercent) }.take(25)
-    val targetCoins = (topByVolume + topByMove).distinctBy { it.symbol }
+    val targetCoins = (oneMillionCoins + underMillionActive + topByMove).distinctBy { it.symbol }
 
     val (interval, limit) = when (window) {
       ChangeWindow.H1 -> "15m" to 5
@@ -108,7 +115,7 @@ class MarketRepository(
   suspend fun fetchKlines(
     symbol: String,
     timeframe: ChartTimeframe,
-    limit: Int = 140,
+    limit: Int = 200,
   ): Result<List<KlineCandle>> = withContext(Dispatchers.IO) {
     runCatching {
       when {
@@ -128,11 +135,13 @@ class MarketRepository(
     interval: String,
     intervalSeconds: Int,
     limit: Int,
+    endTime: Long? = null,
   ): List<KlineCandle> {
     val response = apiService.getBitunixKlines(
       symbol = symbol,
       interval = interval,
       limit = limit.coerceIn(20, 200),
+      endTime = endTime,
     )
     return response.data.orEmpty()
       .mapNotNull { dto ->
@@ -152,6 +161,42 @@ class MarketRepository(
         )
       }
       .sortedBy { it.openTimeMillis }
+  }
+
+  private suspend fun fetchBitunixPaginatedKlines(
+    symbol: String,
+    interval: String,
+    intervalSeconds: Int,
+    desiredBars: Int,
+  ): List<KlineCandle> {
+    val targetBars = desiredBars.coerceIn(20, 2000)
+    val maxPages = ((targetBars + 199) / 200).coerceIn(1, 10)
+    val collected = LinkedHashMap<Long, KlineCandle>()
+    var endTime: Long? = null
+
+    for (pageIdx in 0 until maxPages) {
+      val page = runCatching {
+        fetchBitunixNativeKlines(
+          symbol = symbol,
+          interval = interval,
+          intervalSeconds = intervalSeconds,
+          limit = 200,
+          endTime = endTime,
+        )
+      }.getOrDefault(emptyList())
+      if (page.isEmpty()) break
+
+      val previousOldest = collected.keys.minOrNull()
+      page.forEach { candle ->
+        collected[candle.openTimeMillis] = candle
+      }
+      val newestOldest = page.first().openTimeMillis
+      if (previousOldest != null && newestOldest >= previousOldest) break
+      if (collected.size >= targetBars || page.size < 100) break
+      endTime = newestOldest
+    }
+
+    return collected.values.sortedBy { it.openTimeMillis }
   }
 
   private suspend fun fetchCustomAggregatedCandles(
@@ -179,22 +224,20 @@ class MarketRepository(
     } ?: ("1m" to 60)
 
     val ratio = (targetSeconds / baseSeconds).coerceAtLeast(1)
-    val desiredBaseBars = (ratio * 120).coerceIn(120, 1000)
+    val desiredBaseBars = (ratio * 110).coerceIn(140, 2000)
 
-    // Try Binance spot 1000-candle history first when higher bar counts are needed for large custom multiples
-    if (desiredBaseBars > 200) {
-      val extended = fetchBinanceFallbackKlines(symbol, baseInterval, desiredBaseBars)
-      if (extended.isNotEmpty()) {
-        return aggregateCandles(extended, targetSeconds)
-      }
-    }
-
-    val bitunixBase = fetchBitunixNativeKlines(symbol, baseInterval, baseSeconds, limit = 200)
+    // 1. Primary: Bitunix Futures paginated klines (matches Bitunix prices & works for all futures pairs)
+    val bitunixBase = fetchBitunixPaginatedKlines(symbol, baseInterval, baseSeconds, desiredBaseBars)
     if (bitunixBase.isNotEmpty()) {
-      return aggregateCandles(bitunixBase, targetSeconds)
+      val aggregated = aggregateCandles(bitunixBase, targetSeconds)
+      if (aggregated.size >= 40) return aggregated
+      val binanceExtended = fetchBinancePaginatedKlines(symbol, baseInterval, desiredBaseBars)
+      val binanceAgg = aggregateCandles(binanceExtended, targetSeconds)
+      return if (binanceAgg.size > aggregated.size) binanceAgg else aggregated
     }
 
-    val binanceFallback = fetchBinanceFallbackKlines(symbol, baseInterval, desiredBaseBars)
+    // 2. Fallback: Binance paginated history
+    val binanceFallback = fetchBinancePaginatedKlines(symbol, baseInterval, desiredBaseBars)
     return aggregateCandles(binanceFallback, targetSeconds)
   }
 
@@ -202,48 +245,85 @@ class MarketRepository(
     symbol: String,
     timeframe: ChartTimeframe,
   ): List<KlineCandle> {
-    // 1. Try 1s historical backfill from Binance public market data (supports 1s native klines)
+    val desiredOneSecBars = (timeframe.secondsPerCandle * 90).coerceIn(1000, 4000)
+    val maxPages = ((desiredOneSecBars + 999) / 1000).coerceIn(1, 4)
+
+    // 1. Try 1s historical backfill from Binance public market data (paginated up to 4000s so 30s-59s also render AO/ADX)
     val multiplierAndSymbol = resolveSpotSymbolCandidates(symbol)
     for ((candidateSymbol, scaleFactor) in multiplierAndSymbol) {
-      val oneSecondCandles = runCatching {
-        val body = apiService.getKlinesRaw(
-          url = BinanceApiService.BINANCE_SECONDS_KLINES_URL,
-          symbol = candidateSymbol,
-          interval = "1s",
-          limit = 1000,
-        )
-        parseKlinesJson(body.string(), scaleFactor = scaleFactor)
-      }.getOrNull()
+      val collected = LinkedHashMap<Long, KlineCandle>()
+      var endTime: Long? = null
+      for (pageIdx in 0 until maxPages) {
+        val page = runCatching {
+          val body = apiService.getKlinesRaw(
+            url = BinanceApiService.BINANCE_SECONDS_KLINES_URL,
+            symbol = candidateSymbol,
+            interval = "1s",
+            limit = 1000,
+            endTime = endTime,
+          )
+          parseKlinesJson(body.string(), scaleFactor = scaleFactor)
+        }.getOrNull().orEmpty()
+        if (page.isEmpty()) break
 
-      if (!oneSecondCandles.isNullOrEmpty()) {
-        return aggregateCandles(oneSecondCandles, timeframe.secondsPerCandle)
+        val previousOldest = collected.keys.minOrNull()
+        page.forEach { candle -> collected[candle.openTimeMillis] = candle }
+        val oldest = page.first().openTimeMillis
+        if (previousOldest != null && oldest >= previousOldest) break
+        if (collected.size >= desiredOneSecBars || page.size < 800) break
+        endTime = oldest - 1L
+      }
+
+      if (collected.isNotEmpty()) {
+        return aggregateCandles(collected.values.sortedBy { it.openTimeMillis }, timeframe.secondsPerCandle)
       }
     }
 
-    // 2. Fallback: fetch latest Bitunix 1m candles so chart starts populated while WebSocket streams live seconds
-    return fetchBitunixNativeKlines(symbol, "1m", 60, 60)
+    // 2. Fallback: fetch latest 200 Bitunix 1m candles so all indicators (AO, ADX, EMA) appear while WebSocket streams live seconds
+    return fetchBitunixNativeKlines(symbol, "1m", 60, 200)
+  }
+
+  private suspend fun fetchBinancePaginatedKlines(
+    symbol: String,
+    interval: String,
+    desiredBars: Int,
+  ): List<KlineCandle> {
+    val targetBars = desiredBars.coerceIn(20, 2000)
+    val maxPages = ((targetBars + 999) / 1000).coerceIn(1, 2)
+    val candidates = resolveSpotSymbolCandidates(symbol)
+    for ((candidateSymbol, scale) in candidates) {
+      val collected = LinkedHashMap<Long, KlineCandle>()
+      var endTime: Long? = null
+      for (pageIdx in 0 until maxPages) {
+        val page = runCatching {
+          val body = apiService.getKlinesRaw(
+            url = BinanceApiService.BINANCE_SECONDS_KLINES_URL,
+            symbol = candidateSymbol,
+            interval = interval,
+            limit = targetBars.coerceIn(20, 1000),
+            endTime = endTime,
+          )
+          parseKlinesJson(body.string(), scaleFactor = scale)
+        }.getOrNull().orEmpty()
+        if (page.isEmpty()) break
+
+        val previousOldest = collected.keys.minOrNull()
+        page.forEach { candle -> collected[candle.openTimeMillis] = candle }
+        val oldest = page.first().openTimeMillis
+        if (previousOldest != null && oldest >= previousOldest) break
+        if (collected.size >= targetBars || page.size < 800) break
+        endTime = oldest - 1L
+      }
+      if (collected.isNotEmpty()) return collected.values.sortedBy { it.openTimeMillis }
+    }
+    return emptyList()
   }
 
   private suspend fun fetchBinanceFallbackKlines(
     symbol: String,
     interval: String,
     limit: Int,
-  ): List<KlineCandle> {
-    val candidates = resolveSpotSymbolCandidates(symbol)
-    for ((candidateSymbol, scale) in candidates) {
-      val parsed = runCatching {
-        val body = apiService.getKlinesRaw(
-          url = BinanceApiService.BINANCE_SECONDS_KLINES_URL,
-          symbol = candidateSymbol,
-          interval = interval,
-          limit = limit.coerceIn(20, 1000),
-        )
-        parseKlinesJson(body.string(), scaleFactor = scale)
-      }.getOrNull()
-      if (!parsed.isNullOrEmpty()) return parsed
-    }
-    return emptyList()
-  }
+  ): List<KlineCandle> = fetchBinancePaginatedKlines(symbol, interval, limit)
 
   fun observeBitunixLiveTrades(symbol: String): Flow<LiveTradeTick> = callbackFlow {
     val request = Request.Builder()
