@@ -4,6 +4,9 @@
     <string name="header_subtitle_usdt">USDT</string>
     <string name="ranking_gainers">Ganadores</string>
     <string name="ranking_losers">Perdedores</string>
+    <string name="volume_filter_all">Todas</string>
+    <string name="volume_filter_over_1m">Vol. 1M+</string>
+    <string name="volume_filter_under_1m">Bajo 1M</string>
     <string name="col_pair">Par /Nuevo</string>
     <string name="col_price_vol">Precio /Volumen</string>
     <string name="col_change">Cambio</string>
@@ -16,6 +19,8 @@
     <string name="cd_sort_indicator">Dirección de ordenamiento</string>
     <string name="cd_coin_icon">Ícono de %1$s</string>
     <string name="cd_back">Volver a la lista</string>
+    <string name="cd_rotate_landscape">Cambiar a horizontal</string>
+    <string name="cd_rotate_portrait">Cambiar a vertical</string>
     <string name="status_live">En vivo</string>
     <string name="empty_favorites_title">Sin favoritos aún</string>
     <string name="empty_favorites_subtitle">Toca la estrella en cualquier moneda para seguirla aquí.</string>
@@ -51,4 +56,7 @@
     <string name="add">Agregar</string>
     <string name="save">Guardar</string>
     <string name="cancel">Cancelar</string>
+    <string name="multi_chart_subtitle">4 Temporalidades · AO + ADX</string>
+    <string name="multi_chart_picker_title">Temporalidad · Gráfico %1$d</string>
+    <string name="multi_chart_ao_label">AO · ADX</string>
 </resources>

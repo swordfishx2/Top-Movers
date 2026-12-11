@@ -34,7 +34,7 @@ enum class IndicatorType(
     descriptionEs = "Mide el impulso del mercado restando SMA(5) y SMA(34) del punto medio",
     category = IndicatorCategory.OSCILLATOR,
     defaultPlacement = IndicatorPlacement.BOTTOM_PANE,
-    defaultColorHex = 0xFF1B9E82,
+    defaultColorHex = 0xFF00A896,
     param1Label = "Rápida",
     defaultParam1 = 5.0,
     param2Label = "Lenta",
@@ -43,14 +43,56 @@ enum class IndicatorType(
   ADX(
     shortName = "ADX",
     displayNameEs = "ADX (Índice Direccional Medio)",
-    descriptionEs = "Fuerza de tendencia con líneas ADX, +DI y -DI",
+    descriptionEs = "Fuerza de tendencia con línea única ADX",
     category = IndicatorCategory.OSCILLATOR,
     defaultPlacement = IndicatorPlacement.BOTTOM_PANE,
-    defaultColorHex = 0xFF2CC5D3,
+    defaultColorHex = 0xFFFFFFFF,
     param1Label = "Longitud ADX",
     defaultParam1 = 14.0,
     param2Label = "Suavizado DI",
     defaultParam2 = 14.0,
+  ),
+  KONCORDE(
+    shortName = "Koncorde",
+    displayNameEs = "Koncorde 2.0 (Manos Fuertes / Débiles)",
+    descriptionEs = "Tendencia (marrón y media roja), manos débiles (verde) y manos fuertes (azul)",
+    category = IndicatorCategory.OSCILLATOR,
+    defaultPlacement = IndicatorPlacement.BOTTOM_PANE,
+    defaultColorHex = 0xFF00DDF5,
+    param1Label = "Media",
+    defaultParam1 = 15.0,
+    param2Label = "Bollinger",
+    defaultParam2 = 25.0,
+    param3Label = "Estocástico",
+    defaultParam3 = 21.0,
+  ),
+  VMC_CIPHER_B(
+    shortName = "Cipher B",
+    displayNameEs = "VuManChu Cipher B + Divergencias",
+    descriptionEs = "WaveTrend azul, flujo de dinero MFI verde/rojo, Stoch RSI, cruces y divergencias",
+    category = IndicatorCategory.OSCILLATOR,
+    defaultPlacement = IndicatorPlacement.BOTTOM_PANE,
+    defaultColorHex = 0xFF2563D8,
+    param1Label = "Canal WT",
+    defaultParam1 = 9.0,
+    param2Label = "Media WT",
+    defaultParam2 = 12.0,
+    param3Label = "MFI Período",
+    defaultParam3 = 60.0,
+  ),
+  BBWP(
+    shortName = "BBWP",
+    displayNameEs = "Bollinger Band Width Percentile (BBWP)",
+    descriptionEs = "Percentil de volatilidad (0–100) con línea espectral y barras extremas rojas/azules",
+    category = IndicatorCategory.VOLUME,
+    defaultPlacement = IndicatorPlacement.BOTTOM_PANE,
+    defaultColorHex = 0xFFFF8800,
+    param1Label = "Longitud BB",
+    defaultParam1 = 13.0,
+    param2Label = "Lookback",
+    defaultParam2 = 252.0,
+    param3Label = "Extremo Alto",
+    defaultParam3 = 98.0,
   ),
   RSI(
     shortName = "RSI",
@@ -307,10 +349,10 @@ sealed interface IndicatorSeries {
   data class Histogram(
     val name: String,
     val values: List<Double?>,
-    val positiveRisingColor: Long = 0xFF1B9E82,
-    val positiveFallingColor: Long = 0xFF136E5B,
-    val negativeFallingColor: Long = 0xFFD64554,
-    val negativeRisingColor: Long = 0xFF9E333E,
+    val positiveRisingColor: Long = 0xFF00A896,
+    val positiveFallingColor: Long = 0xFFF23645,
+    val negativeFallingColor: Long = 0xFFF23645,
+    val negativeRisingColor: Long = 0xFF00A896,
   ) : IndicatorSeries
 
   data class BandFill(
@@ -323,7 +365,95 @@ sealed interface IndicatorSeries {
     val name: String,
     val values: List<Double?>,
     val colorHex: Long,
+    val radiusDp: Float = 2.4f,
   ) : IndicatorSeries
+
+  data class Area(
+    val name: String,
+    val values: List<Double?>,
+    val fillColorHex: Long,
+    val fillAlpha: Float = 0.9f,
+    val outlineColorHex: Long,
+    val outlineWidthDp: Float = 1.2f,
+    val baseline: Double = 0.0,
+  ) : IndicatorSeries
+
+  data class BottomRibbon(
+    val name: String,
+    val values: List<Boolean?>,
+    val positiveColorHex: Long = 0xFF2EE64B,
+    val negativeColorHex: Long = 0xFFFF2E2E,
+  ) : IndicatorSeries
+
+  data class VerticalBars(
+    val name: String,
+    val values: List<Int?>,
+    val highColorHex: Long = 0xFFC00000,
+    val lowColorHex: Long = 0xFF0026D6,
+    val alpha: Float = 0.88f,
+  ) : IndicatorSeries
+
+  data class SpectrumLine(
+    val name: String,
+    val values: List<Double?>,
+    val minValue: Double = 0.0,
+    val maxValue: Double = 100.0,
+    val strokeWidthDp: Float = 1.6f,
+  ) : IndicatorSeries
+}
+
+data class EmaSlotConfig(
+  val id: String,
+  val period: Int,
+  val colorHex: Long,
+) {
+  val color: Color get() = Color(colorHex)
+
+  fun toIndicatorConfig(): IndicatorConfig {
+    return IndicatorConfig(
+      id = "shared_ema_$id",
+      type = IndicatorType.EMA,
+      placement = IndicatorPlacement.OVERLAY,
+      visible = true,
+      colorHex = colorHex,
+      param1 = period.coerceIn(MIN_PERIOD, MAX_PERIOD).toDouble(),
+      paneGroup = "shared_ema_$id",
+    )
+  }
+
+  companion object {
+    const val MAX_EMAS = 4
+    const val MIN_PERIOD = 1
+    const val MAX_PERIOD = 500
+    val defaultPeriods: List<Int> = listOf(9, 20, 50, 200)
+    val defaultColors: List<Long> = listOf(
+      0xFFF5B731, // Warm Gold
+      0xFF29B6F6, // Sky Cyan
+      0xFFE040FB, // Vivid Magenta
+      0xFFFF7043, // Coral Orange
+    )
+    val quickPeriodPresets: List<Int> = listOf(9, 13, 20, 21, 50, 100, 200)
+    val quickColorSwatches: List<Long> = listOf(
+      0xFFF5B731, // Warm Gold
+      0xFFFFEB3B, // Bright Yellow
+      0xFF76FF03, // Neon Lime
+      0xFF00E676, // Emerald Green
+      0xFF1DE9B6, // Mint Teal
+      0xFF00E5FF, // Electric Cyan
+      0xFF29B6F6, // Sky Blue
+      0xFF448AFF, // Royal Blue
+      0xFF7C4DFF, // Deep Violet
+      0xFFE040FB, // Vivid Magenta
+      0xFFFF4081, // Hot Pink
+      0xFFFF5252, // Coral Red
+      0xFFFF7043, // Sunset Orange
+      0xFFF8FAFC, // Pure White
+    )
+
+    fun normalizeOpaqueColorHex(colorHex: Long): Long {
+      return (colorHex and 0x00FFFFFFL) or 0xFF000000L
+    }
+  }
 }
 
 data class ComputedIndicator(

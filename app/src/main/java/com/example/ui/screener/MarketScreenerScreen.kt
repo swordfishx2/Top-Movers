@@ -1,5 +1,9 @@
 package com.example.ui.screener
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -48,6 +52,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -71,6 +77,7 @@ import com.example.R
 import com.example.data.model.ChangeWindow
 import com.example.ui.chart.CoinChartScreen
 import com.example.ui.chart.LandscapeTradingScreen
+import com.example.ui.chart.MultiTimeframeChartScreen
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalMarketColors
 import kotlin.math.roundToInt
@@ -82,7 +89,7 @@ fun MarketScreenerScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val marketColors = LocalMarketColors.current
-  val listState = rememberLazyListState()
+  val activity = LocalContext.current.findActivity()
 
   BoxWithConstraints(
     modifier = Modifier
@@ -90,7 +97,7 @@ fun MarketScreenerScreen(
       .background(marketColors.background),
   ) {
     val hasValidBounds = maxWidth > 0.dp && maxHeight > 0.dp
-    val isLandscape = hasValidBounds && maxWidth > maxHeight && maxWidth >= 460.dp
+    val isLandscape = hasValidBounds && maxWidth > maxHeight
     val rightPaneWidth = (maxWidth * 0.31f).coerceIn(248.dp, 330.dp)
 
     LaunchedEffect(hasValidBounds, isLandscape) {
@@ -99,8 +106,17 @@ fun MarketScreenerScreen(
       }
     }
 
-    LaunchedEffect(isLandscape, uiState.visibleCoins.isNotEmpty(), uiState.activeChart == null) {
-      if (isLandscape && uiState.activeChart == null && uiState.visibleCoins.isNotEmpty()) {
+    LaunchedEffect(
+      isLandscape,
+      uiState.visibleCoins.isNotEmpty(),
+      uiState.activeChart == null,
+      uiState.activeMultiChart == null,
+    ) {
+      if (isLandscape &&
+        uiState.activeMultiChart == null &&
+        uiState.activeChart == null &&
+        uiState.visibleCoins.isNotEmpty()
+      ) {
         val targetCoin = uiState.visibleCoins.firstOrNull { it.symbol == uiState.selectedSymbol }
           ?: uiState.visibleCoins.firstOrNull()
         if (targetCoin != null) {
@@ -109,13 +125,24 @@ fun MarketScreenerScreen(
       }
     }
 
+    val activeMulti = uiState.activeMultiChart
     if (isLandscape) {
       LandscapeTradingScreen(
         uiState = uiState,
         rightPaneWidth = rightPaneWidth,
-        onSelectCoin = viewModel::openCoinChart,
+        onSelectCoin = { coin ->
+          viewModel.openCoinChart(coin)
+          if (uiState.activeMultiChart != null) {
+            viewModel.openMultiChart(coin, keepActivePage = true)
+          }
+        },
+        onLongPressCoin = { coin ->
+          viewModel.openCoinChart(coin)
+          viewModel.openMultiChart(coin)
+        },
         onToggleFavorite = viewModel::toggleFavorite,
         onSelectRankingMode = viewModel::selectRankingMode,
+        onSelectVolumeFilter = viewModel::selectVolumeFilter,
         onToggleFavoritesFilter = viewModel::toggleFavoritesFilter,
         onRefreshScreener = viewModel::refreshNow,
         onToggleSearch = viewModel::toggleSearch,
@@ -127,6 +154,11 @@ fun MarketScreenerScreen(
         onRefreshChart = viewModel::refreshChart,
         onAddIndicator = viewModel::addIndicator,
         onAddAoAdxCombined = viewModel::addAoAdxCombinedPreset,
+        onAddEmaSlot = viewModel::addEmaSlot,
+        onUpdateEmaSlotPeriod = viewModel::updateEmaSlotPeriod,
+        onUpdateEmaSlotColor = viewModel::updateEmaSlotColor,
+        onRemoveEmaSlot = viewModel::removeEmaSlot,
+        onClearAllAddedIndicators = viewModel::clearAllSingleChartAddedIndicators,
         onUpdateIndicator = viewModel::updateIndicator,
         onRemoveIndicator = viewModel::removeIndicator,
         onToggleIndicatorVisibility = viewModel::toggleIndicatorVisibility,
@@ -139,9 +171,70 @@ fun MarketScreenerScreen(
         onToggleQuickTimeframe = viewModel::toggleQuickTimeframe,
         onSelectDrawingTool = viewModel::selectDrawingTool,
         onCreateDrawing = viewModel::addDrawing,
+        onUpdateDrawing = viewModel::updateDrawing,
+        onSelectDrawing = viewModel::selectDrawing,
+        onDeleteSelectedDrawing = viewModel::deleteSelectedDrawing,
+        onToggleMagnetMode = viewModel::toggleMagnetMode,
+        onToggleStayInDrawingMode = viewModel::toggleStayInDrawingMode,
+        onToggleDrawingsLocked = viewModel::toggleDrawingsLocked,
+        onToggleDrawingsHidden = viewModel::toggleDrawingsHidden,
         onUpdateRuler = viewModel::setActiveRuler,
         onUndoDrawing = viewModel::undoLastDrawing,
         onClearDrawings = viewModel::clearDrawings,
+        onTogglePortrait = {
+          activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        },
+        onSelectMultiChartLayout = { count ->
+          if (count <= 1) {
+            viewModel.closeMultiChart()
+          } else if (uiState.activeMultiChart != null) {
+            viewModel.setMultiChartPaneCount(count)
+          } else {
+            val targetCoin = uiState.activeChart?.coin
+              ?: uiState.visibleCoins.firstOrNull { it.symbol == uiState.selectedSymbol }
+              ?: uiState.visibleCoins.firstOrNull()
+            if (targetCoin != null) {
+              viewModel.openMultiChart(targetCoin, paneCount = count)
+            }
+          }
+        },
+        onSelectMultiChartPage = viewModel::setMultiChartPage,
+        onSelectMultiChartSlotTimeframe = viewModel::setMultiChartSlotTimeframe,
+        onSelectMultiChartStyle = viewModel::selectMultiChartStyle,
+        onToggleMultiChartKoncorde = viewModel::toggleMultiChartKoncorde,
+        onToggleMultiChartCipherB = viewModel::toggleMultiChartCipherB,
+        onToggleMultiChartBbwp = viewModel::toggleMultiChartBbwp,
+        onClearAllMultiChartAddedIndicators = viewModel::clearAllMultiChartAddedIndicators,
+        onRefreshMultiChart = viewModel::refreshMultiChart,
+      )
+      if (activeMulti == null &&
+        (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ||
+          activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+      ) {
+        BackHandler {
+          activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+      }
+    } else if (activeMulti != null) {
+      MultiTimeframeChartScreen(
+        multiChart = activeMulti,
+        customTimeframes = uiState.customTimeframes,
+        isStarred = activeMulti.coin.symbol in uiState.favoriteSymbols,
+        onBackClick = viewModel::closeMultiChart,
+        onToggleFavorite = { viewModel.toggleFavorite(activeMulti.coin.symbol) },
+        onSelectPage = viewModel::setMultiChartPage,
+        onSelectSlotTimeframe = viewModel::setMultiChartSlotTimeframe,
+        onAddCustomTimeframe = viewModel::addCustomTimeframe,
+        onSelectChartStyle = viewModel::selectMultiChartStyle,
+        onToggleKoncorde = viewModel::toggleMultiChartKoncorde,
+        onToggleCipherB = viewModel::toggleMultiChartCipherB,
+        onToggleBbwp = viewModel::toggleMultiChartBbwp,
+        onAddEmaSlot = viewModel::addEmaSlot,
+        onUpdateEmaSlotPeriod = viewModel::updateEmaSlotPeriod,
+        onUpdateEmaSlotColor = viewModel::updateEmaSlotColor,
+        onRemoveEmaSlot = viewModel::removeEmaSlot,
+        onClearAllAddedIndicators = viewModel::clearAllMultiChartAddedIndicators,
+        onRefresh = viewModel::refreshMultiChart,
       )
     } else {
       AnimatedContent(
@@ -162,12 +255,15 @@ fun MarketScreenerScreen(
         candles = chart.candles,
         computedIndicators = chart.computedIndicators,
         allIndicators = uiState.indicators,
+        emaSlots = uiState.emaSlots,
         quickTimeframes = uiState.quickTimeframes,
         customTimeframes = uiState.customTimeframes,
         timeframe = chart.timeframe,
         chartStyle = chart.chartStyle,
         activeDrawingTool = chart.activeDrawingTool,
+        drawingSettings = chart.drawingSettings,
         drawings = chart.drawings,
+        selectedDrawingId = chart.selectedDrawingId,
         activeRuler = chart.activeRuler,
         isStarred = chart.coin.symbol in uiState.favoriteSymbols,
         isLoading = chart.isLoading,
@@ -179,6 +275,11 @@ fun MarketScreenerScreen(
         onRefreshChart = viewModel::refreshChart,
         onAddIndicator = viewModel::addIndicator,
         onAddAoAdxCombined = viewModel::addAoAdxCombinedPreset,
+        onAddEmaSlot = viewModel::addEmaSlot,
+        onUpdateEmaSlotPeriod = viewModel::updateEmaSlotPeriod,
+        onUpdateEmaSlotColor = viewModel::updateEmaSlotColor,
+        onRemoveEmaSlot = viewModel::removeEmaSlot,
+        onClearAllAddedIndicators = viewModel::clearAllSingleChartAddedIndicators,
         onUpdateIndicator = viewModel::updateIndicator,
         onRemoveIndicator = viewModel::removeIndicator,
         onToggleIndicatorVisibility = viewModel::toggleIndicatorVisibility,
@@ -191,9 +292,19 @@ fun MarketScreenerScreen(
         onToggleQuickTimeframe = viewModel::toggleQuickTimeframe,
         onSelectDrawingTool = viewModel::selectDrawingTool,
         onCreateDrawing = { drawing -> viewModel.addDrawing(chart.coin.symbol, drawing) },
+        onUpdateDrawing = { drawing -> viewModel.updateDrawing(chart.coin.symbol, drawing) },
+        onSelectDrawing = { drawingId -> viewModel.selectDrawing(chart.coin.symbol, drawingId) },
+        onDeleteSelectedDrawing = { viewModel.deleteSelectedDrawing(chart.coin.symbol) },
+        onToggleMagnetMode = viewModel::toggleMagnetMode,
+        onToggleStayInDrawingMode = viewModel::toggleStayInDrawingMode,
+        onToggleDrawingsLocked = viewModel::toggleDrawingsLocked,
+        onToggleDrawingsHidden = viewModel::toggleDrawingsHidden,
         onUpdateRuler = { ruler -> viewModel.setActiveRuler(chart.coin.symbol, ruler) },
         onUndoDrawing = { viewModel.undoLastDrawing(chart.coin.symbol) },
         onClearDrawings = { viewModel.clearDrawings(chart.coin.symbol) },
+        onRotateToLandscape = {
+          activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        },
       )
     } else {
       Scaffold(
@@ -223,12 +334,17 @@ fun MarketScreenerScreen(
           ) {
             ScreenerTopMenuBar(
               rankingMode = uiState.rankingMode,
+              volumeFilter = uiState.volumeFilter,
               isRefreshing = uiState.isRefreshing,
               favoritesOnly = uiState.favoritesOnly,
               lastUpdatedTime = uiState.lastUpdatedTime,
               onSelectRankingMode = viewModel::selectRankingMode,
+              onSelectVolumeFilter = viewModel::selectVolumeFilter,
               onToggleFavoritesOnly = viewModel::toggleFavoritesFilter,
               onRefreshClick = viewModel::refreshNow,
+              onRotateToLandscape = {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+              },
             )
 
             SearchAndColumnHeaderBar(
@@ -288,24 +404,35 @@ fun MarketScreenerScreen(
                 }
 
                 else -> {
-                  LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                      .fillMaxSize()
-                      .testTag("market_ticker_list"),
+                  key(
+                    uiState.rankingMode,
+                    uiState.volumeFilter,
+                    uiState.sortColumn,
+                    uiState.changeSortMode,
+                    uiState.favoritesOnly,
+                    uiState.changeWindow,
                   ) {
-                    items(
-                      items = uiState.visibleCoins,
-                      key = { it.symbol },
-                      contentType = { "coin_row" },
-                    ) { coin ->
-                      CoinTickerRow(
-                        coin = coin,
-                        isStarred = coin.symbol in uiState.favoriteSymbols,
-                        isSelected = uiState.selectedSymbol == coin.symbol,
-                        onRowClick = { viewModel.openCoinChart(coin) },
-                        onStarClick = { viewModel.toggleFavorite(coin.symbol) },
-                      )
+                    val listState = rememberLazyListState()
+                    LazyColumn(
+                      state = listState,
+                      modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("market_ticker_list"),
+                    ) {
+                      items(
+                        items = uiState.visibleCoins,
+                        key = { it.symbol },
+                        contentType = { "coin_row" },
+                      ) { coin ->
+                        CoinTickerRow(
+                          coin = coin,
+                          isStarred = coin.symbol in uiState.favoriteSymbols,
+                          isSelected = uiState.selectedSymbol == coin.symbol,
+                          onRowClick = { viewModel.openCoinChart(coin) },
+                          onRowLongClick = { viewModel.openMultiChart(coin) },
+                          onStarClick = { viewModel.toggleFavorite(coin.symbol) },
+                        )
+                      }
                     }
                   }
                 }
@@ -449,4 +576,10 @@ private fun ScreenerEmptyOrErrorState(
       }
     }
   }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
 }

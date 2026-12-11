@@ -1,6 +1,11 @@
 package com.example.ui.chart
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,24 +32,23 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.Addchart
 import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.FirstPage
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LastPage
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,10 +61,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ChangeWindow
+import com.example.data.model.ChartAnchorPoint
 import com.example.data.model.ChartDrawing
 import com.example.data.model.ChartStyle
 import com.example.data.model.ChartTimeframe
@@ -95,6 +102,8 @@ import com.example.data.model.MarketCoin
 import com.example.data.model.RankingMode
 import com.example.data.model.SortColumn
 import com.example.data.model.TimeframeUnit
+import com.example.data.model.TradingViewDrawingSettings
+import com.example.data.model.VolumeFilterMode
 import com.example.data.model.formatCompactVolume
 import com.example.data.model.formatNumericPrice
 import com.example.ui.screener.CoinChartUiState
@@ -105,6 +114,7 @@ import com.example.ui.screener.SearchAndColumnHeaderBar
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalMarketColors
 import com.example.ui.theme.RobotoMonoFontFamily
+import java.util.UUID
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -113,8 +123,10 @@ fun LandscapeTradingScreen(
   uiState: MarketScreenerUiState,
   rightPaneWidth: Dp,
   onSelectCoin: (MarketCoin) -> Unit,
+  onLongPressCoin: (MarketCoin) -> Unit = {},
   onToggleFavorite: (String) -> Unit,
   onSelectRankingMode: (RankingMode) -> Unit,
+  onSelectVolumeFilter: (VolumeFilterMode) -> Unit,
   onToggleFavoritesFilter: () -> Unit,
   onRefreshScreener: () -> Unit,
   onToggleSearch: () -> Unit,
@@ -126,6 +138,11 @@ fun LandscapeTradingScreen(
   onRefreshChart: () -> Unit,
   onAddIndicator: (IndicatorType) -> IndicatorConfig,
   onAddAoAdxCombined: () -> Unit,
+  onAddEmaSlot: () -> Unit = {},
+  onUpdateEmaSlotPeriod: (String, Int) -> Unit = { _, _ -> },
+  onUpdateEmaSlotColor: (String, Long) -> Unit = { _, _ -> },
+  onRemoveEmaSlot: (String) -> Unit = {},
+  onClearAllAddedIndicators: () -> Unit = {},
   onUpdateIndicator: (IndicatorConfig) -> Unit,
   onRemoveIndicator: (String) -> Unit,
   onToggleIndicatorVisibility: (String) -> Unit,
@@ -138,13 +155,35 @@ fun LandscapeTradingScreen(
   onToggleQuickTimeframe: (ChartTimeframe) -> Unit,
   onSelectDrawingTool: (DrawingTool) -> Unit,
   onCreateDrawing: (String, ChartDrawing) -> Unit,
+  onUpdateDrawing: (String, ChartDrawing) -> Unit,
+  onSelectDrawing: (String, String?) -> Unit,
+  onDeleteSelectedDrawing: (String) -> Unit,
+  onToggleMagnetMode: () -> Unit,
+  onToggleStayInDrawingMode: () -> Unit,
+  onToggleDrawingsLocked: () -> Unit,
+  onToggleDrawingsHidden: () -> Unit,
   onUpdateRuler: (String, ChartDrawing?) -> Unit,
   onUndoDrawing: (String) -> Unit,
   onClearDrawings: (String) -> Unit,
+  onTogglePortrait: () -> Unit,
+  onSelectMultiChartLayout: (Int) -> Unit = {},
+  onSelectMultiChartPage: (Int) -> Unit = {},
+  onSelectMultiChartSlotTimeframe: (Int, ChartTimeframe) -> Unit = { _, _ -> },
+  onSelectMultiChartStyle: (ChartStyle) -> Unit = {},
+  onToggleMultiChartKoncorde: () -> Unit = {},
+  onToggleMultiChartCipherB: () -> Unit = {},
+  onToggleMultiChartBbwp: () -> Unit = {},
+  onClearAllMultiChartAddedIndicators: () -> Unit = {},
+  onRefreshMultiChart: () -> Unit = {},
 ) {
   val marketColors = LocalMarketColors.current
-  val listState = rememberLazyListState()
   val chart = uiState.activeChart
+  val activeMulti = uiState.activeMultiChart
+  val isFourTimeframeMode = activeMulti != null
+  val activePaneCount = activeMulti?.paneCount ?: 1
+  val activeCoin = activeMulti?.coin ?: chart?.coin
+
+  var isWatchlistVisible by rememberSaveable { mutableStateOf(true) }
 
   var inspectedGlobalIndex by remember(chart?.coin?.symbol, chart?.timeframe) {
     mutableStateOf<Int?>(null)
@@ -155,15 +194,31 @@ fun LandscapeTradingScreen(
   var pricePanFraction by remember(chart?.coin?.symbol, chart?.timeframe) { mutableFloatStateOf(0f) }
 
   var showIndicatorsSheet by remember { mutableStateOf(false) }
+  var showMultiIndicatorsSheet by remember { mutableStateOf(false) }
   var showTimeframesSheet by remember { mutableStateOf(false) }
   var editingIndicator by remember { mutableStateOf<IndicatorConfig?>(null) }
   var paneToMountInto by remember { mutableStateOf<IndicatorConfig?>(null) }
   var paneSettingsChoices by remember { mutableStateOf<List<IndicatorConfig>>(emptyList()) }
 
   var windowMenuExpanded by remember { mutableStateOf(false) }
+  var layoutMenuExpanded by remember { mutableStateOf(false) }
   var rootBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
   var anchorBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
+  var layoutAnchorBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
   var rootSize by remember { mutableStateOf(IntSize.Zero) }
+
+  var openFlyout by remember { mutableStateOf<RailFlyoutGroup?>(null) }
+  var flyoutAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+  var pendingTextAnchor by remember { mutableStateOf<ChartAnchorPoint?>(null) }
+  var editingTextDrawing by remember { mutableStateOf<ChartDrawing?>(null) }
+
+  val selectedDrawing = remember(chart?.drawings, chart?.selectedDrawingId) {
+    chart?.drawings?.firstOrNull { it.id == chart.selectedDrawingId }
+  }
+
+  if (isFourTimeframeMode) {
+    BackHandler { onSelectMultiChartLayout(1) }
+  }
 
   Scaffold(
     containerColor = marketColors.background,
@@ -181,52 +236,140 @@ fun LandscapeTradingScreen(
         .testTag("landscape_split_screen"),
     ) {
       Row(modifier = Modifier.fillMaxSize()) {
-        // 1. Far-Left Vertical Drawing Toolbar (TradingView style)
-        VerticalDrawingToolsRail(
-          activeTool = chart?.activeDrawingTool ?: DrawingTool.PAN,
-          drawingCount = chart?.drawings?.size ?: 0,
-          hasActiveRuler = chart?.activeRuler != null,
-          onSelectTool = onSelectDrawingTool,
-          onUndo = { chart?.let { onUndoDrawing(it.coin.symbol) } },
-          onClear = { chart?.let { onClearDrawings(it.coin.symbol) } },
-        )
+        // 1. Far-Left Vertical Drawing Toolbar (Single-chart mode; collapses in 4T mode for extra chart space)
+        AnimatedVisibility(
+          visible = !isFourTimeframeMode,
+          enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+          exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut(),
+        ) {
+          Row(modifier = Modifier.fillMaxHeight()) {
+            TradingViewDrawingRail(
+              activeTool = chart?.activeDrawingTool ?: DrawingTool.PAN,
+              settings = chart?.drawingSettings ?: TradingViewDrawingSettings(),
+              drawingCount = chart?.drawings?.size ?: 0,
+              hasSelectedDrawing = selectedDrawing != null,
+              hasActiveRuler = chart?.activeRuler != null,
+              openFlyout = openFlyout,
+              compact = true,
+              onSelectTool = { tool ->
+                openFlyout = null
+                onSelectDrawingTool(tool)
+              },
+              onOpenFlyout = { group, bounds ->
+                if (openFlyout == group) {
+                  openFlyout = null
+                } else {
+                  flyoutAnchorBounds = bounds
+                  openFlyout = group
+                }
+              },
+              onToggleMagnet = onToggleMagnetMode,
+              onToggleStayInDrawingMode = onToggleStayInDrawingMode,
+              onToggleLocked = onToggleDrawingsLocked,
+              onToggleHidden = onToggleDrawingsHidden,
+              onDeleteSelected = { chart?.let { onDeleteSelectedDrawing(it.coin.symbol) } },
+              onClearAll = { chart?.let { onClearDrawings(it.coin.symbol) } },
+            )
 
-        Box(
-          modifier = Modifier
-            .width(1.dp)
-            .fillMaxHeight()
-            .background(marketColors.divider),
-        )
+            Box(
+              modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(marketColors.divider),
+            )
+          }
+        }
 
-        // 2. Center Chart Workspace (Header Strip + MultiPaneTradingChart + Bottom Bar)
+        // 2. Center Chart Workspace (Header Strip + Single Chart OR 4-Timeframe Grid)
         Column(
           modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
             .background(marketColors.background),
         ) {
-          // Top compact symbol + OHLCV + quick chart controls
+          val multiExtraIndicatorsCount = if (activeMulti != null) {
+            (if (activeMulti.showKoncorde) 1 else 0) +
+              (if (activeMulti.showCipherB) 1 else 0) +
+              (if (activeMulti.showBbwp) 1 else 0) +
+              activeMulti.emaSlots.size
+          } else {
+            0
+          }
+          val indicatorCountForHeader = if (isFourTimeframeMode) {
+            multiExtraIndicatorsCount
+          } else {
+            uiState.indicators.count { it.visible } + uiState.emaSlots.size
+          }
+          val activeChartStyle = activeMulti?.chartStyle ?: chart?.chartStyle ?: ChartStyle.CANDLES
+
+          // Top compact symbol + OHLCV + quick chart controls (including 1T/2T/3T/4T & Hide/Show Coins)
           LandscapeChartTopBar(
             chart = chart,
+            activeCoin = activeCoin,
+            activePaneCount = activePaneCount,
+            isWatchlistVisible = isWatchlistVisible,
+            activeChartStyle = activeChartStyle,
             inspectedGlobalIndex = inspectedGlobalIndex,
-            activeIndicatorCount = uiState.indicators.count { it.visible },
-            isStarred = chart?.coin?.symbol in uiState.favoriteSymbols,
-            onOpenIndicators = { showIndicatorsSheet = true },
-            onToggleFavorite = { chart?.let { onToggleFavorite(it.coin.symbol) } },
-            onSelectChartStyle = onSelectChartStyle,
-            onRefreshChart = onRefreshChart,
+            activeIndicatorCount = indicatorCountForHeader,
+            isStarred = activeCoin?.symbol in uiState.favoriteSymbols,
+            lastUpdatedTime = uiState.lastUpdatedTime,
+            onOpenLayoutMenu = {
+              windowMenuExpanded = false
+              layoutMenuExpanded = !layoutMenuExpanded
+            },
+            onLayoutAnchorBounds = { bounds -> layoutAnchorBoundsInWindow = bounds },
+            onToggleWatchlist = {
+              isWatchlistVisible = !isWatchlistVisible
+              if (!isWatchlistVisible) windowMenuExpanded = false
+            },
+            onOpenIndicators = {
+              if (isFourTimeframeMode) {
+                showMultiIndicatorsSheet = true
+              } else {
+                showIndicatorsSheet = true
+              }
+            },
+            onToggleFavorite = { activeCoin?.let { onToggleFavorite(it.symbol) } },
+            onSelectChartStyle = { style ->
+              if (isFourTimeframeMode) {
+                onSelectMultiChartStyle(style)
+              } else {
+                onSelectChartStyle(style)
+              }
+            },
+            onRefreshChart = {
+              if (isFourTimeframeMode) {
+                onRefreshMultiChart()
+              } else {
+                onRefreshChart()
+              }
+            },
+            onTogglePortrait = onTogglePortrait,
           )
 
           HorizontalDivider(color = marketColors.divider, thickness = 1.dp)
 
-          // Chart Canvas
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .weight(1f)
-              .testTag("coin_chart_canvas_container"),
-            contentAlignment = Alignment.Center,
-          ) {
+          if (activeMulti != null) {
+            MultiChartGridWorkspace(
+              multiChart = activeMulti,
+              customTimeframes = uiState.customTimeframes,
+              onSelectPage = onSelectMultiChartPage,
+              onSelectSlotTimeframe = onSelectMultiChartSlotTimeframe,
+              onAddCustomTimeframe = onAddCustomTimeframe,
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("landscape_multi_chart_workspace"),
+            )
+          } else {
+            // Single Chart Canvas
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("coin_chart_canvas_container"),
+              contentAlignment = Alignment.Center,
+            ) {
             when {
               chart == null || (chart.isLoading && chart.candles.isEmpty()) -> {
                 CircularProgressIndicator(color = marketColors.accentCyan)
@@ -281,14 +424,17 @@ fun LandscapeTradingScreen(
                   pricePanFraction = pricePanFraction,
                   inspectedGlobalIndex = inspectedGlobalIndex,
                   activeDrawingTool = chart.activeDrawingTool,
+                  drawingSettings = chart.drawingSettings,
                   drawings = chart.drawings,
+                  selectedDrawingId = chart.selectedDrawingId,
                   activeRuler = chart.activeRuler,
                   onVisibleCountChange = { next ->
                     visibleCount = next.coerceIn(5, chart.candles.size.coerceAtLeast(20))
                   },
                   onPanOffsetChange = { next ->
-                    val maxOffset = (chart.candles.size - visibleCount).coerceAtLeast(0)
-                    panOffsetFromEnd = next.coerceIn(0, maxOffset)
+                    val minOffset = -(visibleCount - 3).coerceAtLeast(12)
+                    val maxOffset = (chart.candles.size - 5).coerceAtLeast(0)
+                    panOffsetFromEnd = next.coerceIn(minOffset, maxOffset)
                   },
                   onPriceZoomChange = { next ->
                     priceZoomScale = next.coerceIn(0.35f, 15f)
@@ -302,6 +448,9 @@ fun LandscapeTradingScreen(
                   },
                   onInspectIndexChange = { inspectedGlobalIndex = it },
                   onCreateDrawing = { drawing -> onCreateDrawing(chart.coin.symbol, drawing) },
+                  onUpdateDrawing = { drawing -> onUpdateDrawing(chart.coin.symbol, drawing) },
+                  onSelectDrawing = { drawingId -> onSelectDrawing(chart.coin.symbol, drawingId) },
+                  onRequestTextAnnotation = { anchor -> pendingTextAnchor = anchor },
                   onUpdateRuler = { ruler -> onUpdateRuler(chart.coin.symbol, ruler) },
                   onMoveIndicator = onMoveIndicator,
                   onChangePlacement = onChangeIndicatorPlacement,
@@ -324,62 +473,66 @@ fun LandscapeTradingScreen(
                 )
               }
             }
+
+            if (chart != null && selectedDrawing != null && !chart.drawingSettings.drawingsHidden) {
+              SelectedDrawingFloatingBar(
+                drawing = selectedDrawing,
+                onUpdateDrawing = { updated -> onUpdateDrawing(chart.coin.symbol, updated) },
+                onEditText = { editingTextDrawing = selectedDrawing },
+                onDelete = { onDeleteSelectedDrawing(chart.coin.symbol) },
+                onDeselect = { onSelectDrawing(chart.coin.symbol, null) },
+                modifier = Modifier
+                  .align(Alignment.BottomCenter)
+                  .padding(start = 6.dp, end = 6.dp, bottom = 24.dp),
+              )
+            }
           }
 
-          HorizontalDivider(color = marketColors.divider, thickness = 1.dp)
+            HorizontalDivider(color = marketColors.divider, thickness = 1.dp)
 
-          // Bottom Bar: Timeframes + Customizer on Left | Nav/Zoom + Clock + Auto on Right
-          LandscapeChartBottomBar(
-            quickTimeframes = uiState.quickTimeframes,
-            currentTimeframe = chart?.timeframe ?: ChartTimeframe.M15,
-            lastUpdatedTime = uiState.lastUpdatedTime,
-            onSelectTimeframe = onSelectTimeframe,
-            onOpenTimeframesSheet = { showTimeframesSheet = true },
-            onPanLeft = {
-              val candleCount = chart?.candles?.size ?: 0
-              val maxOffset = (candleCount - visibleCount).coerceAtLeast(0)
-              panOffsetFromEnd = (panOffsetFromEnd + 12).coerceAtMost(maxOffset)
-            },
-            onPanRight = {
-              panOffsetFromEnd = (panOffsetFromEnd - 12).coerceAtLeast(0)
-            },
-            onZoomIn = {
-              visibleCount = (visibleCount * 0.78f).toInt().coerceAtLeast(5)
-              priceZoomScale = (priceZoomScale * 1.15f).coerceAtMost(15f)
-            },
-            onZoomOut = {
-              val maxVisible = (chart?.candles?.size ?: 20).coerceAtLeast(20)
-              visibleCount = (visibleCount * 1.28f).toInt().coerceAtMost(maxVisible)
-              priceZoomScale = (priceZoomScale / 1.15f).coerceAtLeast(0.35f)
-            },
-            onAutoReset = {
-              priceZoomScale = 1f
-              pricePanFraction = 0f
-              panOffsetFromEnd = 0
-            },
-          )
+            // Bottom Bar: Timeframes + Customizer on Left | Auto on Right
+            LandscapeChartBottomBar(
+              quickTimeframes = uiState.quickTimeframes,
+              currentTimeframe = chart?.timeframe ?: ChartTimeframe.M15,
+              onSelectTimeframe = onSelectTimeframe,
+              onOpenTimeframesSheet = { showTimeframesSheet = true },
+              onAutoReset = {
+                priceZoomScale = 1f
+                pricePanFraction = 0f
+                panOffsetFromEnd = 0
+              },
+            )
+          }
         }
 
-        Box(
-          modifier = Modifier
-            .width(1.dp)
-            .fillMaxHeight()
-            .background(marketColors.divider),
-        )
-
-        // 3. Right Watchlist / Screener Panel
-        Column(
-          modifier = Modifier
-            .width(rightPaneWidth)
-            .fillMaxHeight()
-            .background(marketColors.background)
-            .testTag("landscape_watchlist_panel"),
+        // 3. Right Watchlist / Screener Panel (collapsible via Hide/Show Coins button)
+        AnimatedVisibility(
+          visible = isWatchlistVisible,
+          enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
+          exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
         ) {
+          Row(modifier = Modifier.fillMaxHeight()) {
+            Box(
+              modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(marketColors.divider),
+            )
+
+            Column(
+              modifier = Modifier
+                .width(rightPaneWidth)
+                .fillMaxHeight()
+                .background(marketColors.background)
+                .testTag("landscape_watchlist_panel"),
+            ) {
           CompactLandscapeScreenerHeader(
             rankingMode = uiState.rankingMode,
+            volumeFilter = uiState.volumeFilter,
             isRefreshing = uiState.isRefreshing,
             favoritesOnly = uiState.favoritesOnly,
             onSelectRankingMode = onSelectRankingMode,
+            onSelectVolumeFilter = onSelectVolumeFilter,
             onToggleFavoritesOnly = onToggleFavoritesFilter,
             onRefreshClick = onRefreshScreener,
           )
@@ -441,26 +594,37 @@ fun LandscapeTradingScreen(
               }
 
               else -> {
-                val activeSymbol = chart?.coin?.symbol ?: uiState.selectedSymbol
-                LazyColumn(
-                  state = listState,
-                  modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("market_ticker_list"),
+                val activeSymbol = activeCoin?.symbol ?: uiState.selectedSymbol
+                key(
+                  uiState.rankingMode,
+                  uiState.volumeFilter,
+                  uiState.sortColumn,
+                  uiState.changeSortMode,
+                  uiState.favoritesOnly,
+                  uiState.changeWindow,
                 ) {
-                  items(
-                    items = uiState.visibleCoins,
-                    key = { it.symbol },
-                    contentType = { "coin_row" },
-                  ) { coin ->
-                    CoinTickerRow(
-                      coin = coin,
-                      isStarred = coin.symbol in uiState.favoriteSymbols,
-                      isSelected = activeSymbol == coin.symbol,
-                      onRowClick = { onSelectCoin(coin) },
-                      onStarClick = { onToggleFavorite(coin.symbol) },
-                      compact = true,
-                    )
+                  val listState = rememberLazyListState()
+                  LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                      .fillMaxSize()
+                      .testTag("market_ticker_list"),
+                  ) {
+                    items(
+                      items = uiState.visibleCoins,
+                      key = { it.symbol },
+                      contentType = { "coin_row" },
+                    ) { coin ->
+                      CoinTickerRow(
+                        coin = coin,
+                        isStarred = coin.symbol in uiState.favoriteSymbols,
+                        isSelected = activeSymbol == coin.symbol,
+                        onRowClick = { onSelectCoin(coin) },
+                        onRowLongClick = { onLongPressCoin(coin) },
+                        onStarClick = { onToggleFavorite(coin.symbol) },
+                        compact = true,
+                      )
+                    }
                   }
                 }
               }
@@ -468,6 +632,8 @@ fun LandscapeTradingScreen(
           }
         }
       }
+    }
+  }
 
       // In-window anchored 1H / 4H / 24H menu overlay (no PopupWindow)
       if (windowMenuExpanded) {
@@ -541,13 +707,177 @@ fun LandscapeTradingScreen(
           }
         }
       }
+      // In-window anchored 1T / 2T / 3T / 4T layout selector overlay (no PopupWindow)
+      if (layoutMenuExpanded) {
+        BackHandler { layoutMenuExpanded = false }
+        val density = LocalDensity.current
+        val menuWidthDp = 186.dp
+        val menuWidthPx = with(density) { menuWidthDp.roundToPx() }
+        val marginPx = with(density) { 6.dp.roundToPx() }
+        val gapPx = with(density) { 4.dp.roundToPx() }
+        val rawX = (layoutAnchorBoundsInWindow.left - rootBoundsInWindow.left).roundToInt()
+        val maxX = (rootSize.width - menuWidthPx - marginPx).coerceAtLeast(marginPx)
+        val menuX = rawX.coerceIn(marginPx, maxX)
+        val menuY = (layoutAnchorBoundsInWindow.bottom - rootBoundsInWindow.top + gapPx)
+          .roundToInt()
+          .coerceAtLeast(0)
+
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+            ) { layoutMenuExpanded = false },
+        ) {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = marketColors.headerBackground,
+            shadowElevation = 10.dp,
+            modifier = Modifier
+              .offset { IntOffset(menuX, menuY) }
+              .width(menuWidthDp)
+              .border(1.dp, marketColors.border, RoundedCornerShape(10.dp))
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+              ) {},
+          ) {
+            Column(modifier = Modifier.padding(vertical = 5.dp)) {
+              Text(
+                text = "DIVISIÓN DE GRÁFICOS",
+                color = marketColors.textMuted,
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.5.sp,
+                letterSpacing = 0.6.sp,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+              )
+              val options = listOf(
+                1 to "1 temporalidad",
+                2 to "2 temporalidades",
+                3 to "3 temporalidades",
+                4 to "4 temporalidades",
+              )
+              options.forEach { (count, label) ->
+                val selected = activePaneCount == count
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (selected) marketColors.accentCyanTint else androidx.compose.ui.graphics.Color.Transparent)
+                    .clickable {
+                      layoutMenuExpanded = false
+                      onSelectMultiChartLayout(count)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .testTag("landscape_layout_option_${count}t"),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                  ) {
+                    LayoutSchematicMiniIcon(
+                      paneCount = count,
+                      tint = if (selected) marketColors.accentCyan else marketColors.textSecondary,
+                    )
+                    Text(
+                      text = label,
+                      color = if (selected) marketColors.accentCyan else marketColors.textPrimary,
+                      fontFamily = InterFontFamily,
+                      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                      fontSize = 12.5.sp,
+                    )
+                  }
+                  if (selected) {
+                    Icon(
+                      imageVector = Icons.Rounded.Check,
+                      contentDescription = null,
+                      tint = marketColors.accentCyan,
+                      modifier = Modifier.size(15.dp),
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      val activeFlyout = openFlyout
+      if (activeFlyout != null) {
+        TradingViewFlyoutOverlay(
+          group = activeFlyout,
+          anchorBoundsInWindow = flyoutAnchorBounds,
+          rootBoundsInWindow = rootBoundsInWindow,
+          activeTool = chart?.activeDrawingTool ?: DrawingTool.PAN,
+          drawingCount = chart?.drawings?.size ?: 0,
+          hasSelectedDrawing = selectedDrawing != null,
+          onSelectTool = onSelectDrawingTool,
+          onDeleteSelected = { chart?.let { onDeleteSelectedDrawing(it.coin.symbol) } },
+          onUndo = { chart?.let { onUndoDrawing(it.coin.symbol) } },
+          onClearAll = { chart?.let { onClearDrawings(it.coin.symbol) } },
+          onDismiss = { openFlyout = null },
+        )
+      }
     }
   }
 
-  if (chart != null) {
+  val textAnchor = pendingTextAnchor
+  val textEditTarget = editingTextDrawing
+  if (chart != null && (textAnchor != null || textEditTarget != null)) {
+    ChartTextAnnotationDialog(
+      initialText = textEditTarget?.text.orEmpty(),
+      onConfirm = { text ->
+        if (textEditTarget != null) {
+          onUpdateDrawing(chart.coin.symbol, textEditTarget.copy(text = text))
+        } else if (textAnchor != null) {
+          onCreateDrawing(
+            chart.coin.symbol,
+            ChartDrawing(
+              id = UUID.randomUUID().toString().take(8),
+              tool = DrawingTool.TEXT,
+              start = textAnchor,
+              end = textAnchor,
+              colorHex = 0xFF2CC5D3,
+              text = text,
+            ),
+          )
+        }
+        pendingTextAnchor = null
+        editingTextDrawing = null
+      },
+      onDismiss = {
+        pendingTextAnchor = null
+        editingTextDrawing = null
+      },
+    )
+  }
+
+  if (showMultiIndicatorsSheet && activeMulti != null) {
+    MultiChartSpecialIndicatorsSheet(
+      emaSlots = activeMulti.emaSlots,
+      showKoncorde = activeMulti.showKoncorde,
+      showCipherB = activeMulti.showCipherB,
+      showBbwp = activeMulti.showBbwp,
+      onAddEmaSlot = onAddEmaSlot,
+      onUpdateEmaSlotPeriod = onUpdateEmaSlotPeriod,
+      onUpdateEmaSlotColor = onUpdateEmaSlotColor,
+      onRemoveEmaSlot = onRemoveEmaSlot,
+      onClearAllAddedIndicators = onClearAllMultiChartAddedIndicators,
+      onToggleKoncorde = onToggleMultiChartKoncorde,
+      onToggleCipherB = onToggleMultiChartCipherB,
+      onToggleBbwp = onToggleMultiChartBbwp,
+      onDismiss = { showMultiIndicatorsSheet = false },
+    )
+  }
+
+  if (chart != null && !isFourTimeframeMode) {
     ChartModalsHost(
       timeframe = chart.timeframe,
       allIndicators = uiState.indicators,
+      emaSlots = uiState.emaSlots,
       quickTimeframes = uiState.quickTimeframes,
       customTimeframes = uiState.customTimeframes,
       showIndicatorsSheet = showIndicatorsSheet,
@@ -563,6 +893,11 @@ fun LandscapeTradingScreen(
       onSelectTimeframe = onSelectTimeframe,
       onAddIndicator = onAddIndicator,
       onAddAoAdxCombined = onAddAoAdxCombined,
+      onAddEmaSlot = onAddEmaSlot,
+      onUpdateEmaSlotPeriod = onUpdateEmaSlotPeriod,
+      onUpdateEmaSlotColor = onUpdateEmaSlotColor,
+      onRemoveEmaSlot = onRemoveEmaSlot,
+      onClearAllAddedIndicators = onClearAllAddedIndicators,
       onUpdateIndicator = onUpdateIndicator,
       onRemoveIndicator = onRemoveIndicator,
       onToggleIndicatorVisibility = onToggleIndicatorVisibility,
@@ -578,107 +913,27 @@ fun LandscapeTradingScreen(
 }
 
 @Composable
-private fun VerticalDrawingToolsRail(
-  activeTool: DrawingTool,
-  drawingCount: Int,
-  hasActiveRuler: Boolean,
-  onSelectTool: (DrawingTool) -> Unit,
-  onUndo: () -> Unit,
-  onClear: () -> Unit,
-) {
-  val marketColors = LocalMarketColors.current
-  Column(
-    modifier = Modifier
-      .width(42.dp)
-      .fillMaxHeight()
-      .background(marketColors.headerBackground)
-      .verticalScroll(rememberScrollState())
-      .padding(vertical = 5.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(5.dp),
-  ) {
-    DrawingTool.entries.forEach { tool ->
-      val selected = tool == activeTool
-      val bgColor = if (selected) marketColors.accentCyanTint else marketColors.tabSurface
-      val borderColor = if (selected) marketColors.accentCyan else marketColors.border.copy(alpha = 0.55f)
-      val tint = if (selected) marketColors.accentCyan else marketColors.textSecondary
-
-      Box(
-        modifier = Modifier
-          .size(32.dp)
-          .clip(RoundedCornerShape(7.dp))
-          .background(bgColor)
-          .border(1.dp, borderColor, RoundedCornerShape(7.dp))
-          .clickable { onSelectTool(tool) }
-          .testTag("tool_${tool.name.lowercase()}"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = drawingToolIcon(tool),
-          contentDescription = tool.labelEs,
-          tint = tint,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-    }
-
-    if (drawingCount > 0 || hasActiveRuler) {
-      HorizontalDivider(
-        color = marketColors.divider,
-        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-      )
-
-      Box(
-        modifier = Modifier
-          .size(32.dp)
-          .clip(RoundedCornerShape(7.dp))
-          .background(marketColors.tabSurface)
-          .border(1.dp, marketColors.border, RoundedCornerShape(7.dp))
-          .clickable { onUndo() }
-          .testTag("drawing_undo_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.Undo,
-          contentDescription = "Deshacer trazo",
-          tint = marketColors.textPrimary,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-
-      Box(
-        modifier = Modifier
-          .size(32.dp)
-          .clip(RoundedCornerShape(7.dp))
-          .background(marketColors.lossPill.copy(alpha = 0.16f))
-          .border(1.dp, marketColors.lossPill.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
-          .clickable { onClear() }
-          .testTag("drawing_clear_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.DeleteSweep,
-          contentDescription = "Limpiar trazos",
-          tint = marketColors.lossPill,
-          modifier = Modifier.size(16.dp),
-        )
-      }
-    }
-  }
-}
-
-@Composable
 private fun LandscapeChartTopBar(
   chart: CoinChartUiState?,
+  activeCoin: MarketCoin?,
+  activePaneCount: Int,
+  isWatchlistVisible: Boolean,
+  activeChartStyle: ChartStyle,
   inspectedGlobalIndex: Int?,
   activeIndicatorCount: Int,
   isStarred: Boolean,
+  lastUpdatedTime: String,
+  onOpenLayoutMenu: () -> Unit,
+  onLayoutAnchorBounds: (Rect) -> Unit,
+  onToggleWatchlist: () -> Unit,
   onOpenIndicators: () -> Unit,
   onToggleFavorite: () -> Unit,
   onSelectChartStyle: (ChartStyle) -> Unit,
   onRefreshChart: () -> Unit,
+  onTogglePortrait: () -> Unit,
 ) {
   val marketColors = LocalMarketColors.current
+  val isMultiMode = activePaneCount > 1
   val inspectedCandle = remember(chart?.candles, inspectedGlobalIndex) {
     val candles = chart?.candles.orEmpty()
     val idx = inspectedGlobalIndex
@@ -699,9 +954,43 @@ private fun LandscapeChartTopBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      if (chart != null) {
-        val coin = chart.coin
-        val changeColor = if (coin.priceChangePercent >= 0.0) marketColors.gainPill else marketColors.lossPill
+      if (lastUpdatedTime.isNotEmpty()) {
+        Row(
+          modifier = Modifier
+            .clip(CircleShape)
+            .background(marketColors.tabSurface)
+            .border(1.dp, marketColors.border, CircleShape)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(6.dp)
+              .clip(CircleShape)
+              .background(marketColors.gainPill),
+          )
+          Icon(
+            imageVector = Icons.Rounded.Schedule,
+            contentDescription = null,
+            tint = marketColors.accentCyan,
+            modifier = Modifier.size(11.dp),
+          )
+          Text(
+            text = lastUpdatedTime,
+            color = marketColors.textPrimary,
+            fontFamily = RobotoMonoFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.5.sp,
+            maxLines = 1,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.testTag("landscape_clock_text"),
+          )
+        }
+      }
+
+      if (activeCoin != null) {
+        val changeColor = if (activeCoin.priceChangePercent >= 0.0) marketColors.gainPill else marketColors.lossPill
 
         Text(
           text = buildAnnotatedString {
@@ -713,24 +1002,24 @@ private fun LandscapeChartTopBar(
                 fontSize = 13.sp,
               ),
             ) {
-              append("${coin.baseAsset}${coin.quoteAsset}")
+              append("${activeCoin.baseAsset}${activeCoin.quoteAsset}")
             }
             withStyle(
               SpanStyle(
-                color = marketColors.textSecondary,
+                color = if (isMultiMode) marketColors.accentCyan else marketColors.textSecondary,
                 fontFamily = InterFontFamily,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (isMultiMode) FontWeight.Bold else FontWeight.Medium,
                 fontSize = 11.5.sp,
               ),
             ) {
-              append(" · ${chart.timeframe.displayLabel} · Bitunix")
+              append(if (isMultiMode) " · ${activePaneCount}T" else " · ${chart?.timeframe?.displayLabel ?: "15m"}")
             }
           },
           maxLines = 1,
         )
 
         Text(
-          text = "${coin.formattedPrice} (${coin.formattedChangePercent})",
+          text = "${activeCoin.formattedPrice} (${activeCoin.formattedChangePercent})",
           color = changeColor,
           fontFamily = RobotoMonoFontFamily,
           fontWeight = FontWeight.SemiBold,
@@ -738,7 +1027,7 @@ private fun LandscapeChartTopBar(
           maxLines = 1,
         )
 
-        if (inspectedCandle != null) {
+        if (!isMultiMode && inspectedCandle != null) {
           val candleColor = if (inspectedCandle.isBullish) marketColors.gainPill else marketColors.lossPill
           OhlcItem(stringResource(R.string.ohlc_open), formatNumericPrice(inspectedCandle.open), candleColor)
           OhlcItem(stringResource(R.string.ohlc_high), formatNumericPrice(inspectedCandle.high), candleColor)
@@ -753,49 +1042,114 @@ private fun LandscapeChartTopBar(
 
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+      // Multi-timeframe layout selector button (1T / 2T / 3T / 4T)
       Row(
         modifier = Modifier
-          .clip(CircleShape)
-          .background(marketColors.accentCyanTint)
-          .border(1.dp, marketColors.accentCyan, CircleShape)
+          .height(28.dp)
+          .onGloballyPositioned { coords -> onLayoutAnchorBounds(coords.boundsInWindow()) }
+          .clip(RoundedCornerShape(7.dp))
+          .background(if (isMultiMode) marketColors.accentCyanTint else marketColors.tabSurface)
+          .border(
+            1.dp,
+            if (isMultiMode) marketColors.accentCyan else marketColors.border,
+            RoundedCornerShape(7.dp),
+          )
+          .clickable { onOpenLayoutMenu() }
+          .padding(horizontal = 7.dp)
+          .testTag("landscape_toggle_4t_button"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.GridView,
+          contentDescription = "Elegir 1, 2, 3 o 4 temporalidades",
+          tint = if (isMultiMode) marketColors.accentCyan else marketColors.textSecondary,
+          modifier = Modifier.size(14.dp),
+        )
+        Text(
+          text = if (isMultiMode) "${activePaneCount}T" else "4T",
+          color = if (isMultiMode) marketColors.accentCyan else marketColors.textPrimary,
+          fontFamily = InterFontFamily,
+          fontWeight = FontWeight.Bold,
+          fontSize = 11.sp,
+          maxLines = 1,
+        )
+        Icon(
+          imageVector = Icons.Rounded.KeyboardArrowDown,
+          contentDescription = null,
+          tint = if (isMultiMode) marketColors.accentCyan else marketColors.textSecondary,
+          modifier = Modifier.size(13.dp),
+        )
+      }
+
+      // Indicators dropdown button
+      Row(
+        modifier = Modifier
+          .height(28.dp)
+          .clip(RoundedCornerShape(7.dp))
+          .background(if (activeIndicatorCount > 0) marketColors.accentCyanTint else marketColors.tabSurface)
+          .border(
+            1.dp,
+            if (activeIndicatorCount > 0) marketColors.accentCyan else marketColors.border,
+            RoundedCornerShape(7.dp),
+          )
           .clickable { onOpenIndicators() }
-          .padding(horizontal = 8.dp, vertical = 4.dp)
+          .padding(horizontal = 7.dp)
           .testTag("open_indicators_button"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
       ) {
         Icon(
           imageVector = Icons.Rounded.Addchart,
-          contentDescription = null,
-          tint = marketColors.accentCyan,
+          contentDescription = "Indicadores",
+          tint = if (activeIndicatorCount > 0) marketColors.accentCyan else marketColors.textSecondary,
           modifier = Modifier.size(13.dp),
         )
         Text(
-          text = "$activeIndicatorCount",
-          color = marketColors.accentCyan,
+          text = if (activeIndicatorCount > 0) "Ind. ($activeIndicatorCount)" else "Ind.",
+          color = if (activeIndicatorCount > 0) marketColors.accentCyan else marketColors.textPrimary,
           fontFamily = InterFontFamily,
           fontWeight = FontWeight.Bold,
           fontSize = 11.sp,
+          maxLines = 1,
+        )
+        Icon(
+          imageVector = Icons.Rounded.KeyboardArrowDown,
+          contentDescription = null,
+          tint = if (activeIndicatorCount > 0) marketColors.accentCyan else marketColors.textSecondary,
+          modifier = Modifier.size(13.dp),
         )
       }
 
-      ChartToolbarIconButton(
-        icon = Icons.Rounded.CandlestickChart,
-        contentDescription = stringResource(R.string.chart_mode_candles),
-        selected = chart?.chartStyle == ChartStyle.CANDLES,
-        onClick = { onSelectChartStyle(ChartStyle.CANDLES) },
-        modifier = Modifier.testTag("chart_mode_candles"),
-      )
-
-      ChartToolbarIconButton(
-        icon = Icons.Rounded.ShowChart,
-        contentDescription = stringResource(R.string.chart_mode_area),
-        selected = chart?.chartStyle == ChartStyle.AREA,
-        onClick = { onSelectChartStyle(ChartStyle.AREA) },
-        modifier = Modifier.testTag("chart_mode_area"),
-      )
+      // Single compact chart style toggle (Candles <-> Area)
+      Box(
+        modifier = Modifier
+          .size(28.dp)
+          .clip(CircleShape)
+          .background(marketColors.tabSurface)
+          .border(1.dp, marketColors.border, CircleShape)
+          .clickable {
+            val next = if (activeChartStyle == ChartStyle.CANDLES) ChartStyle.AREA else ChartStyle.CANDLES
+            onSelectChartStyle(next)
+          }
+          .testTag(if (activeChartStyle == ChartStyle.CANDLES) "chart_mode_candles" else "chart_mode_area"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = if (activeChartStyle == ChartStyle.CANDLES) {
+            Icons.Rounded.CandlestickChart
+          } else {
+            Icons.Rounded.ShowChart
+          },
+          contentDescription = stringResource(
+            if (activeChartStyle == ChartStyle.CANDLES) R.string.chart_mode_candles else R.string.chart_mode_area,
+          ),
+          tint = marketColors.accentCyan,
+          modifier = Modifier.size(15.dp),
+        )
+      }
 
       Box(
         modifier = Modifier
@@ -821,6 +1175,24 @@ private fun LandscapeChartTopBar(
           .clip(CircleShape)
           .background(marketColors.tabSurface)
           .border(1.dp, marketColors.border, CircleShape)
+          .clickable { onTogglePortrait() }
+          .testTag("rotate_to_portrait_button"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.ScreenRotation,
+          contentDescription = stringResource(R.string.cd_rotate_portrait),
+          tint = marketColors.accentCyan,
+          modifier = Modifier.size(14.dp),
+        )
+      }
+
+      Box(
+        modifier = Modifier
+          .size(28.dp)
+          .clip(CircleShape)
+          .background(marketColors.tabSurface)
+          .border(1.dp, marketColors.border, CircleShape)
           .clickable { onRefreshChart() }
           .testTag("chart_refresh_button"),
         contentAlignment = Alignment.Center,
@@ -832,6 +1204,41 @@ private fun LandscapeChartTopBar(
           modifier = Modifier.size(15.dp),
         )
       }
+
+      // Hide / Show right coins watchlist button
+      Row(
+        modifier = Modifier
+          .height(28.dp)
+          .clip(RoundedCornerShape(7.dp))
+          .background(if (!isWatchlistVisible) marketColors.accentCyanTint else marketColors.tabSurface)
+          .border(
+            1.dp,
+            if (!isWatchlistVisible) marketColors.accentCyan else marketColors.border,
+            RoundedCornerShape(7.dp),
+          )
+          .clickable { onToggleWatchlist() }
+          .padding(horizontal = if (isWatchlistVisible) 6.dp else 8.dp)
+          .testTag("landscape_toggle_watchlist_button"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        Icon(
+          imageVector = if (isWatchlistVisible) Icons.Rounded.LastPage else Icons.Rounded.FirstPage,
+          contentDescription = if (isWatchlistVisible) "Esconder monedas" else "Mostrar monedas",
+          tint = if (!isWatchlistVisible) marketColors.accentCyan else marketColors.textSecondary,
+          modifier = Modifier.size(16.dp),
+        )
+        if (!isWatchlistVisible) {
+          Text(
+            text = "Monedas",
+            color = marketColors.accentCyan,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            maxLines = 1,
+          )
+        }
+      }
     }
   }
 }
@@ -840,13 +1247,8 @@ private fun LandscapeChartTopBar(
 private fun LandscapeChartBottomBar(
   quickTimeframes: List<ChartTimeframe>,
   currentTimeframe: ChartTimeframe,
-  lastUpdatedTime: String,
   onSelectTimeframe: (ChartTimeframe) -> Unit,
   onOpenTimeframesSheet: () -> Unit,
-  onPanLeft: () -> Unit,
-  onPanRight: () -> Unit,
-  onZoomIn: () -> Unit,
-  onZoomOut: () -> Unit,
   onAutoReset: () -> Unit,
 ) {
   val marketColors = LocalMarketColors.current
@@ -928,66 +1330,25 @@ private fun LandscapeChartBottomBar(
 
     Spacer(modifier = Modifier.width(6.dp))
 
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(3.dp),
-      verticalAlignment = Alignment.CenterVertically,
+    Box(
+      modifier = Modifier
+        .height(24.dp)
+        .clip(RoundedCornerShape(5.dp))
+        .background(marketColors.tabSurface)
+        .border(1.dp, marketColors.border, RoundedCornerShape(5.dp))
+        .clickable { onAutoReset() }
+        .padding(horizontal = 8.dp)
+        .testTag("landscape_chart_auto_button"),
+      contentAlignment = Alignment.Center,
     ) {
-      MiniNavIcon(
-        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-        contentDescription = "Mover atrás",
-        onClick = onPanLeft,
+      Text(
+        text = "auto",
+        color = marketColors.accentCyan,
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.5.sp,
+        maxLines = 1,
       )
-      MiniNavIcon(
-        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-        contentDescription = "Mover adelante",
-        onClick = onPanRight,
-      )
-      MiniNavIcon(
-        icon = Icons.Rounded.ZoomIn,
-        contentDescription = "Acercar gráfico",
-        onClick = onZoomIn,
-      )
-      MiniNavIcon(
-        icon = Icons.Rounded.ZoomOut,
-        contentDescription = "Alejar gráfico",
-        onClick = onZoomOut,
-      )
-
-      if (lastUpdatedTime.isNotEmpty()) {
-        Text(
-          text = lastUpdatedTime,
-          color = marketColors.textSecondary,
-          fontFamily = RobotoMonoFontFamily,
-          fontWeight = FontWeight.Medium,
-          fontSize = 10.5.sp,
-          maxLines = 1,
-          style = TextStyle(fontFeatureSettings = "tnum"),
-          modifier = Modifier
-            .padding(horizontal = 4.dp)
-            .testTag("landscape_clock_text"),
-        )
-      }
-
-      Box(
-        modifier = Modifier
-          .height(24.dp)
-          .clip(RoundedCornerShape(5.dp))
-          .background(marketColors.tabSurface)
-          .border(1.dp, marketColors.border, RoundedCornerShape(5.dp))
-          .clickable { onAutoReset() }
-          .padding(horizontal = 7.dp)
-          .testTag("landscape_chart_auto_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = "auto",
-          color = marketColors.accentCyan,
-          fontFamily = InterFontFamily,
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 10.5.sp,
-          maxLines = 1,
-        )
-      }
     }
   }
 }
@@ -1036,6 +1397,96 @@ private fun LandscapeWatchlistEmptyState(
           fontFamily = InterFontFamily,
           fontWeight = FontWeight.Bold,
         )
+      }
+    }
+  }
+}
+
+@Composable
+private fun LayoutSchematicMiniIcon(
+  paneCount: Int,
+  tint: androidx.compose.ui.graphics.Color,
+) {
+  val cellShape = RoundedCornerShape(1.5.dp)
+  val borderColor = tint.copy(alpha = 0.9f)
+  val fillColor = tint.copy(alpha = 0.22f)
+
+  Box(
+    modifier = Modifier.size(width = 18.dp, height = 14.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    when (paneCount) {
+      1 -> {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .clip(cellShape)
+            .background(fillColor)
+            .border(1.1.dp, borderColor, cellShape),
+        )
+      }
+
+      2 -> {
+        Row(
+          modifier = Modifier.fillMaxSize(),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          repeat(2) {
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(cellShape)
+                .background(fillColor)
+                .border(1.1.dp, borderColor, cellShape),
+            )
+          }
+        }
+      }
+
+      3 -> {
+        Row(
+          modifier = Modifier.fillMaxSize(),
+          horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+        ) {
+          repeat(3) {
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(cellShape)
+                .background(fillColor)
+                .border(1.dp, borderColor, cellShape),
+            )
+          }
+        }
+      }
+
+      else -> {
+        Column(
+          modifier = Modifier.fillMaxSize(),
+          verticalArrangement = Arrangement.spacedBy(1.5.dp),
+        ) {
+          repeat(2) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+              horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+            ) {
+              repeat(2) {
+                Box(
+                  modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(cellShape)
+                    .background(fillColor)
+                    .border(1.dp, borderColor, cellShape),
+                )
+              }
+            }
+          }
+        }
       }
     }
   }

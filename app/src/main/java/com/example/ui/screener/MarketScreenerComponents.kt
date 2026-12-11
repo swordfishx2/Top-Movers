@@ -1,13 +1,17 @@
 package com.example.ui.screener
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,10 +34,14 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.rounded.BubbleChart
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,13 +50,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -66,6 +79,7 @@ import com.example.data.model.ChangeWindow
 import com.example.data.model.MarketCoin
 import com.example.data.model.RankingMode
 import com.example.data.model.SortColumn
+import com.example.data.model.VolumeFilterMode
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalMarketColors
 import com.example.ui.theme.RobotoMonoFontFamily
@@ -73,12 +87,15 @@ import com.example.ui.theme.RobotoMonoFontFamily
 @Composable
 fun ScreenerTopMenuBar(
   rankingMode: RankingMode,
+  volumeFilter: VolumeFilterMode,
   isRefreshing: Boolean,
   favoritesOnly: Boolean,
   lastUpdatedTime: String,
   onSelectRankingMode: (RankingMode) -> Unit,
+  onSelectVolumeFilter: (VolumeFilterMode) -> Unit,
   onToggleFavoritesOnly: () -> Unit,
   onRefreshClick: () -> Unit,
+  onRotateToLandscape: () -> Unit,
 ) {
   val marketColors = LocalMarketColors.current
   Column(
@@ -172,6 +189,24 @@ fun ScreenerTopMenuBar(
             .clip(CircleShape)
             .background(marketColors.tabSurface)
             .border(1.dp, marketColors.border, CircleShape)
+            .clickable { onRotateToLandscape() }
+            .testTag("rotate_to_landscape_button"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ScreenRotation,
+            contentDescription = stringResource(R.string.cd_rotate_landscape),
+            tint = marketColors.accentCyan,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(marketColors.tabSurface)
+            .border(1.dp, marketColors.border, CircleShape)
             .clickable { onRefreshClick() }
             .testTag("refresh_button"),
           contentAlignment = Alignment.Center,
@@ -194,96 +229,34 @@ fun ScreenerTopMenuBar(
       }
     }
 
-    // Row 2: Balanced Segmented Pill — [Ganadores | Perdedores]
+    // Row 2: Pro Exchange 2-way Segmented Control — [Ganadores | Perdedores]
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 8.dp),
+        .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center,
     ) {
-      Row(
-        modifier = Modifier
-          .horizontalScroll(rememberScrollState())
-          .clip(CircleShape)
-          .background(marketColors.tabSurface)
-          .border(1.dp, marketColors.border, CircleShape)
-          .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        val gainersSelected = rankingMode == RankingMode.GAINERS
-        Row(
-          modifier = Modifier
-            .clip(CircleShape)
-            .background(
-              if (gainersSelected) marketColors.gainPill.copy(alpha = 0.22f) else marketColors.tabSurface,
-            )
-            .then(
-              if (gainersSelected) {
-                Modifier.border(1.dp, marketColors.gainPill, CircleShape)
-              } else {
-                Modifier
-              },
-            )
-            .clickable { onSelectRankingMode(RankingMode.GAINERS) }
-            .padding(horizontal = 14.dp, vertical = 5.dp)
-            .testTag("ranking_gainers_pill"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
-            contentDescription = null,
-            tint = if (gainersSelected) marketColors.gainPill else marketColors.textSecondary,
-            modifier = Modifier.size(15.dp),
-          )
-          Text(
-            text = stringResource(R.string.ranking_gainers),
-            color = if (gainersSelected) marketColors.textPrimary else marketColors.textSecondary,
-            fontFamily = InterFontFamily,
-            fontWeight = if (gainersSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 12.5.sp,
-            maxLines = 1,
-          )
-        }
+      RankingModeSegmentedBar(
+        rankingMode = rankingMode,
+        onSelectRankingMode = onSelectRankingMode,
+        compact = false,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
 
-        val losersSelected = rankingMode == RankingMode.LOSERS
-        Row(
-          modifier = Modifier
-            .clip(CircleShape)
-            .background(
-              if (losersSelected) marketColors.lossPill.copy(alpha = 0.22f) else marketColors.tabSurface,
-            )
-            .then(
-              if (losersSelected) {
-                Modifier.border(1.dp, marketColors.lossPill, CircleShape)
-              } else {
-                Modifier
-              },
-            )
-            .clickable { onSelectRankingMode(RankingMode.LOSERS) }
-            .padding(horizontal = 14.dp, vertical = 5.dp)
-            .testTag("ranking_losers_pill"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.TrendingDown,
-            contentDescription = null,
-            tint = if (losersSelected) marketColors.lossPill else marketColors.textSecondary,
-            modifier = Modifier.size(15.dp),
-          )
-          Text(
-            text = stringResource(R.string.ranking_losers),
-            color = if (losersSelected) marketColors.textPrimary else marketColors.textSecondary,
-            fontFamily = InterFontFamily,
-            fontWeight = if (losersSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 12.5.sp,
-            maxLines = 1,
-          )
-        }
-      }
+    // Row 3: Pro Exchange 3-way Volume Filter Bar — [Vol. 1M+ | Bajo 1M | Todas]
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 10.dp, end = 10.dp, top = 0.dp, bottom = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      VolumeFilterSegmentedBar(
+        volumeFilter = volumeFilter,
+        onSelectVolumeFilter = onSelectVolumeFilter,
+        compact = false,
+        modifier = Modifier.fillMaxWidth(),
+      )
     }
 
     HorizontalDivider(color = marketColors.divider, thickness = 0.8.dp)
@@ -293,9 +266,11 @@ fun ScreenerTopMenuBar(
 @Composable
 fun CompactLandscapeScreenerHeader(
   rankingMode: RankingMode,
+  volumeFilter: VolumeFilterMode,
   isRefreshing: Boolean,
   favoritesOnly: Boolean,
   onSelectRankingMode: (RankingMode) -> Unit,
+  onSelectVolumeFilter: (VolumeFilterMode) -> Unit,
   onToggleFavoritesOnly: () -> Unit,
   onRefreshClick: () -> Unit,
 ) {
@@ -313,83 +288,14 @@ fun CompactLandscapeScreenerHeader(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Row(
-        modifier = Modifier
-          .weight(1f, fill = false)
-          .horizontalScroll(rememberScrollState())
-          .clip(CircleShape)
-          .background(marketColors.tabSurface)
-          .border(1.dp, marketColors.border, CircleShape)
-          .padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-      ) {
-        val gainersSelected = rankingMode == RankingMode.GAINERS
-        Row(
-          modifier = Modifier
-            .clip(CircleShape)
-            .background(
-              if (gainersSelected) marketColors.gainPill.copy(alpha = 0.22f) else marketColors.tabSurface,
-            )
-            .then(
-              if (gainersSelected) Modifier.border(1.dp, marketColors.gainPill, CircleShape) else Modifier,
-            )
-            .clickable { onSelectRankingMode(RankingMode.GAINERS) }
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-            .testTag("ranking_gainers_pill"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
-            contentDescription = null,
-            tint = if (gainersSelected) marketColors.gainPill else marketColors.textSecondary,
-            modifier = Modifier.size(12.dp),
-          )
-          Text(
-            text = stringResource(R.string.ranking_gainers),
-            color = if (gainersSelected) marketColors.textPrimary else marketColors.textSecondary,
-            fontFamily = InterFontFamily,
-            fontWeight = if (gainersSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 10.5.sp,
-            maxLines = 1,
-          )
-        }
+      RankingModeSegmentedBar(
+        rankingMode = rankingMode,
+        onSelectRankingMode = onSelectRankingMode,
+        compact = true,
+        modifier = Modifier.weight(1f),
+      )
 
-        val losersSelected = rankingMode == RankingMode.LOSERS
-        Row(
-          modifier = Modifier
-            .clip(CircleShape)
-            .background(
-              if (losersSelected) marketColors.lossPill.copy(alpha = 0.22f) else marketColors.tabSurface,
-            )
-            .then(
-              if (losersSelected) Modifier.border(1.dp, marketColors.lossPill, CircleShape) else Modifier,
-            )
-            .clickable { onSelectRankingMode(RankingMode.LOSERS) }
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-            .testTag("ranking_losers_pill"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.TrendingDown,
-            contentDescription = null,
-            tint = if (losersSelected) marketColors.lossPill else marketColors.textSecondary,
-            modifier = Modifier.size(12.dp),
-          )
-          Text(
-            text = stringResource(R.string.ranking_losers),
-            color = if (losersSelected) marketColors.textPrimary else marketColors.textSecondary,
-            fontFamily = InterFontFamily,
-            fontWeight = if (losersSelected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 10.5.sp,
-            maxLines = 1,
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.width(4.dp))
+      Spacer(modifier = Modifier.width(6.dp))
 
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -445,7 +351,220 @@ fun CompactLandscapeScreenerHeader(
       }
     }
 
+    // Row 2: Compact 3-way Volume Filter Pill — [Todas | > 1M | < 1M]
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 6.dp, end = 6.dp, top = 1.dp, bottom = 5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      VolumeFilterSegmentedBar(
+        volumeFilter = volumeFilter,
+        onSelectVolumeFilter = onSelectVolumeFilter,
+        compact = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+
     HorizontalDivider(color = marketColors.divider, thickness = 0.8.dp)
+  }
+}
+
+@Composable
+private fun RankingModeSegmentedBar(
+  rankingMode: RankingMode,
+  onSelectRankingMode: (RankingMode) -> Unit,
+  compact: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val marketColors = LocalMarketColors.current
+  val outerShape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
+  val innerShape = RoundedCornerShape(if (compact) 6.dp else 8.dp)
+  val options = listOf(
+    Triple(RankingMode.GAINERS, stringResource(R.string.ranking_gainers), Icons.AutoMirrored.Rounded.TrendingUp),
+    Triple(RankingMode.LOSERS, stringResource(R.string.ranking_losers), Icons.AutoMirrored.Rounded.TrendingDown),
+  )
+
+  Row(
+    modifier = modifier
+      .clip(outerShape)
+      .background(marketColors.background.copy(alpha = 0.72f))
+      .border(1.dp, marketColors.border.copy(alpha = 0.9f), outerShape)
+      .padding(if (compact) 2.dp else 3.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
+  ) {
+    options.forEach { (mode, label, icon) ->
+      val selected = rankingMode == mode
+      val accentColor = if (mode == RankingMode.GAINERS) marketColors.gainPill else marketColors.lossPill
+      val tag = if (mode == RankingMode.GAINERS) "ranking_gainers_pill" else "ranking_losers_pill"
+
+      val borderColor by animateColorAsState(
+        targetValue = if (selected) accentColor.copy(alpha = 0.88f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "rank_border_$tag",
+      )
+      val iconColor by animateColorAsState(
+        targetValue = if (selected) accentColor else marketColors.textSecondary,
+        animationSpec = tween(durationMillis = 180),
+        label = "rank_icon_$tag",
+      )
+      val activeBrush = Brush.verticalGradient(
+        colors = listOf(
+          accentColor.copy(alpha = 0.25f),
+          accentColor.copy(alpha = 0.09f),
+        ),
+      )
+
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .clip(innerShape)
+          .then(
+            if (selected) {
+              Modifier.background(activeBrush, innerShape)
+            } else {
+              Modifier.background(Color.Transparent, innerShape)
+            },
+          )
+          .border(1.dp, borderColor, innerShape)
+          .clickable { onSelectRankingMode(mode) }
+          .padding(
+            horizontal = if (compact) 4.dp else 10.dp,
+            vertical = if (compact) 4.dp else 7.dp,
+          )
+          .testTag(tag),
+        contentAlignment = Alignment.Center,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.size(if (compact) 12.dp else 15.dp),
+          )
+          Text(
+            text = label,
+            color = if (selected) marketColors.textPrimary else marketColors.textSecondary,
+            fontFamily = InterFontFamily,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontSize = if (compact) 10.5.sp else 13.sp,
+            letterSpacing = 0.2.sp,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun VolumeFilterSegmentedBar(
+  volumeFilter: VolumeFilterMode,
+  onSelectVolumeFilter: (VolumeFilterMode) -> Unit,
+  compact: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val marketColors = LocalMarketColors.current
+  val options = listOf(
+    Triple(VolumeFilterMode.OVER_1M, stringResource(R.string.volume_filter_over_1m), Icons.Rounded.Equalizer),
+    Triple(VolumeFilterMode.UNDER_1M, stringResource(R.string.volume_filter_under_1m), Icons.Rounded.BubbleChart),
+    Triple(VolumeFilterMode.ALL, stringResource(R.string.volume_filter_all), Icons.Rounded.GridView),
+  )
+  val outerShape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
+  val innerShape = RoundedCornerShape(if (compact) 6.dp else 8.dp)
+
+  Row(
+    modifier = modifier
+      .clip(outerShape)
+      .background(marketColors.background.copy(alpha = 0.72f))
+      .border(1.dp, marketColors.border.copy(alpha = 0.9f), outerShape)
+      .padding(if (compact) 2.dp else 3.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    options.forEachIndexed { index, (mode, label, icon) ->
+      val selected = volumeFilter == mode
+      val nextSelected = options.getOrNull(index + 1)?.first == volumeFilter
+      val tag = when (mode) {
+        VolumeFilterMode.ALL -> "volume_filter_all"
+        VolumeFilterMode.OVER_1M -> "volume_filter_over_1m"
+        VolumeFilterMode.UNDER_1M -> "volume_filter_under_1m"
+      }
+
+      val borderColor by animateColorAsState(
+        targetValue = if (selected) marketColors.accentCyan.copy(alpha = 0.85f) else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "vol_border_$tag",
+      )
+      val textColor by animateColorAsState(
+        targetValue = if (selected) marketColors.accentCyan else marketColors.textSecondary,
+        animationSpec = tween(durationMillis = 180),
+        label = "vol_text_$tag",
+      )
+      val activeBrush = Brush.verticalGradient(
+        colors = listOf(
+          marketColors.accentCyan.copy(alpha = 0.22f),
+          marketColors.accentCyan.copy(alpha = 0.09f),
+        ),
+      )
+
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .clip(innerShape)
+          .then(
+            if (selected) {
+              Modifier.background(activeBrush, innerShape)
+            } else {
+              Modifier.background(Color.Transparent, innerShape)
+            },
+          )
+          .border(1.dp, borderColor, innerShape)
+          .clickable { onSelectVolumeFilter(mode) }
+          .padding(
+            horizontal = if (compact) 4.dp else 8.dp,
+            vertical = if (compact) 5.dp else 7.dp,
+          )
+          .testTag(tag),
+        contentAlignment = Alignment.Center,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp),
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = textColor,
+            modifier = Modifier.size(if (compact) 12.dp else 14.dp),
+          )
+          Text(
+            text = label,
+            color = if (selected) marketColors.textPrimary else textColor,
+            fontFamily = InterFontFamily,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontSize = if (compact) 10.5.sp else 12.5.sp,
+            letterSpacing = 0.2.sp,
+            maxLines = 1,
+          )
+        }
+      }
+
+      if (index < options.lastIndex) {
+        Box(
+          modifier = Modifier
+            .padding(horizontal = 2.dp)
+            .width(1.dp)
+            .height(if (compact) 12.dp else 16.dp)
+            .background(
+              if (!selected && !nextSelected) marketColors.divider else Color.Transparent,
+            ),
+        )
+      }
+    }
   }
 }
 
@@ -684,6 +803,7 @@ fun SearchAndColumnHeaderBar(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CoinTickerRow(
   coin: MarketCoin,
@@ -693,8 +813,10 @@ fun CoinTickerRow(
   onStarClick: () -> Unit,
   modifier: Modifier = Modifier,
   compact: Boolean = false,
+  onRowLongClick: () -> Unit = {},
 ) {
   val marketColors = LocalMarketColors.current
+  val haptic = LocalHapticFeedback.current
   val rowBackground = if (isSelected) marketColors.selectedRowBackground else marketColors.background
   val baseColor = if (isSelected) marketColors.accentCyan else marketColors.textPrimary
   val priceColor = if (isSelected) marketColors.accentCyan else marketColors.textPrimary
@@ -704,7 +826,13 @@ fun CoinTickerRow(
     modifier = modifier
       .fillMaxWidth()
       .background(rowBackground)
-      .clickable { onRowClick() }
+      .combinedClickable(
+        onClick = onRowClick,
+        onLongClick = {
+          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+          onRowLongClick()
+        },
+      )
       .testTag("coin_row_${coin.symbol}"),
   ) {
     Row(

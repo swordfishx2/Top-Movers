@@ -1,8 +1,10 @@
 package com.example.ui.chart
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,8 +30,13 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CallSplit
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
@@ -48,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,14 +66,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ChartTimeframe
+import com.example.data.model.EmaSlotConfig
 import com.example.data.model.IndicatorCategory
 import com.example.data.model.IndicatorConfig
 import com.example.data.model.IndicatorPlacement
@@ -72,12 +85,19 @@ import com.example.data.model.IndicatorType
 import com.example.data.model.TimeframeUnit
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LocalMarketColors
+import com.example.ui.theme.RobotoMonoFontFamily
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IndicatorsManagerSheet(
   activeIndicators: List<IndicatorConfig>,
+  emaSlots: List<EmaSlotConfig> = emptyList(),
+  onAddEmaSlot: () -> Unit = {},
+  onUpdateEmaSlotPeriod: (String, Int) -> Unit = { _, _ -> },
+  onUpdateEmaSlotColor: (String, Long) -> Unit = { _, _ -> },
+  onRemoveEmaSlot: (String) -> Unit = {},
+  onClearAllAddedIndicators: () -> Unit = {},
   onAddIndicator: (IndicatorType) -> Unit,
   onAddAoAdxCombined: () -> Unit,
   onToggleVisibility: (String) -> Unit,
@@ -136,7 +156,7 @@ fun IndicatorsManagerSheet(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         SheetTabPill(
-          text = stringResource(R.string.indicators_active_tab, activeIndicators.size),
+          text = stringResource(R.string.indicators_active_tab, activeIndicators.size + emaSlots.size),
           selected = selectedTab == 0,
           onClick = { selectedTab = 0 },
           modifier = Modifier.weight(1f).testTag("tab_active_indicators"),
@@ -150,25 +170,57 @@ fun IndicatorsManagerSheet(
       }
 
       if (selectedTab == 0) {
-        if (activeIndicators.isEmpty()) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(32.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = "No hay indicadores activos. Toca \"Agregar\" para añadir AO, ADX, RSI, EMA y más.",
-              color = marketColors.textSecondary,
-              fontFamily = InterFontFamily,
-              fontSize = 13.sp,
+        val addedCount = emaSlots.size + activeIndicators.count { it.id != "default_ao" && it.id != "default_adx" }
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          item(key = "clear_all_added_indicators_btn") {
+            ClearAllIndicatorsButton(
+              addedCount = addedCount,
+              onClick = onClearAllAddedIndicators,
+              testTagName = "clear_all_indicators_button",
             )
           }
-        } else {
-          LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
+
+          item(key = "shared_ema_manager_active") {
+            EmaManagerSection(
+              emaSlots = emaSlots,
+              onAddEmaSlot = onAddEmaSlot,
+              onUpdateEmaSlotPeriod = onUpdateEmaSlotPeriod,
+              onUpdateEmaSlotColor = onUpdateEmaSlotColor,
+              onRemoveEmaSlot = onRemoveEmaSlot,
+            )
+          }
+
+          if (activeIndicators.isEmpty()) {
+            item(key = "empty_indicators_hint") {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = 20.dp, horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "Toca \"Agregar\" para añadir AO, ADX, Koncorde, Cipher B, BBWP y más.",
+                  color = marketColors.textSecondary,
+                  fontFamily = InterFontFamily,
+                  fontSize = 12.5.sp,
+                )
+              }
+            }
+          } else {
+            item(key = "other_active_header") {
+              Text(
+                text = "OTROS INDICADORES ACTIVOS",
+                color = marketColors.textMuted,
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.5.sp,
+                letterSpacing = 0.6.sp,
+                modifier = Modifier.padding(top = 4.dp),
+              )
+            }
             items(activeIndicators, key = { it.id }) { config ->
               val peersInPane = activeIndicators.filter {
                 it.id != config.id &&
@@ -190,8 +242,8 @@ fun IndicatorsManagerSheet(
                 onRemove = { onRemoveIndicator(config.id) },
               )
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
           }
+          item { Spacer(modifier = Modifier.height(16.dp)) }
         }
       } else {
         OutlinedTextField(
@@ -238,8 +290,20 @@ fun IndicatorsManagerSheet(
 
         LazyColumn(
           modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          if (cleanQuery.isEmpty() || "ema".contains(cleanQuery) || "media".contains(cleanQuery) || "movil".contains(cleanQuery) || "exponencial".contains(cleanQuery)) {
+            item(key = "preset_shared_ema_manager") {
+              EmaManagerSection(
+                emaSlots = emaSlots,
+                onAddEmaSlot = onAddEmaSlot,
+                onUpdateEmaSlotPeriod = onUpdateEmaSlotPeriod,
+                onUpdateEmaSlotColor = onUpdateEmaSlotColor,
+                onRemoveEmaSlot = onRemoveEmaSlot,
+              )
+            }
+          }
+
           if (cleanQuery.isEmpty() || "ao".contains(cleanQuery) || "adx".contains(cleanQuery)) {
             item(key = "preset_ao_adx_combo") {
               Row(
@@ -283,6 +347,192 @@ fun IndicatorsManagerSheet(
                   Text(
                     text = "+ Agregar",
                     color = marketColors.headerBackground,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                  )
+                }
+              }
+            }
+          }
+
+          if (cleanQuery.isEmpty() || "koncorde".contains(cleanQuery) || "manos".contains(cleanQuery)) {
+            item(key = "preset_koncorde_2_0") {
+              val existingKoncorde = activeIndicators.firstOrNull { it.type == IndicatorType.KONCORDE }
+              val isAdded = existingKoncorde != null
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(if (isAdded) marketColors.lossPill.copy(alpha = 0.12f) else Color(0xFF39B54A).copy(alpha = 0.12f))
+                  .border(
+                    1.dp,
+                    if (isAdded) marketColors.lossPill.copy(alpha = 0.7f) else Color(0xFF00DDF5).copy(alpha = 0.75f),
+                    RoundedCornerShape(8.dp),
+                  )
+                  .clickable {
+                    if (existingKoncorde != null) {
+                      onRemoveIndicator(existingKoncorde.id)
+                    } else {
+                      onAddIndicator(IndicatorType.KONCORDE)
+                      selectedTab = 0
+                    }
+                  }
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
+                  .testTag("toggle_preset_koncorde"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Koncorde 2.0 (TradingView)",
+                    color = Color(0xFF00DDF5),
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                  )
+                  Spacer(modifier = Modifier.height(2.dp))
+                  Text(
+                    text = "Tendencia marrón, media roja, manos débiles (verde) y manos fuertes (azul)",
+                    color = marketColors.textSecondary,
+                    fontFamily = InterFontFamily,
+                    fontSize = 11.5.sp,
+                  )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (isAdded) marketColors.lossPill else Color(0xFF39B54A))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                  Text(
+                    text = if (isAdded) "Quitar" else "+ Agregar",
+                    color = if (isAdded) marketColors.textPrimary else Color(0xFF071318),
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                  )
+                }
+              }
+            }
+          }
+
+          if (cleanQuery.isEmpty() || "vumanchu".contains(cleanQuery) || "cipher".contains(cleanQuery) || "diverg".contains(cleanQuery) || "vmc".contains(cleanQuery)) {
+            item(key = "preset_vmc_cipher_b") {
+              val existingCipher = activeIndicators.firstOrNull { it.type == IndicatorType.VMC_CIPHER_B }
+              val isAdded = existingCipher != null
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(if (isAdded) marketColors.lossPill.copy(alpha = 0.12f) else Color(0xFF2563D8).copy(alpha = 0.15f))
+                  .border(
+                    1.dp,
+                    if (isAdded) marketColors.lossPill.copy(alpha = 0.7f) else Color(0xFF6EA8FE).copy(alpha = 0.8f),
+                    RoundedCornerShape(8.dp),
+                  )
+                  .clickable {
+                    if (existingCipher != null) {
+                      onRemoveIndicator(existingCipher.id)
+                    } else {
+                      onAddIndicator(IndicatorType.VMC_CIPHER_B)
+                      selectedTab = 0
+                    }
+                  }
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
+                  .testTag("toggle_preset_vmc_cipher_b"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "VuManChu Cipher B + Divergences",
+                    color = Color(0xFF6EA8FE),
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                  )
+                  Spacer(modifier = Modifier.height(2.dp))
+                  Text(
+                    text = "WaveTrend azul, flujo MFI verde/rojo, Stoch RSI, cruces y divergencias",
+                    color = marketColors.textSecondary,
+                    fontFamily = InterFontFamily,
+                    fontSize = 11.5.sp,
+                  )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (isAdded) marketColors.lossPill else Color(0xFF2563D8))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                  Text(
+                    text = if (isAdded) "Quitar" else "+ Agregar",
+                    color = Color.White,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                  )
+                }
+              }
+            }
+          }
+
+          if (cleanQuery.isEmpty() || "bbwp".contains(cleanQuery) || "bollinger".contains(cleanQuery) || "width".contains(cleanQuery) || "percent".contains(cleanQuery)) {
+            item(key = "preset_bbwp") {
+              val existingBbwp = activeIndicators.firstOrNull { it.type == IndicatorType.BBWP }
+              val isAdded = existingBbwp != null
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(if (isAdded) marketColors.lossPill.copy(alpha = 0.12f) else Color(0xFFFF8C00).copy(alpha = 0.14f))
+                  .border(
+                    1.dp,
+                    if (isAdded) marketColors.lossPill.copy(alpha = 0.7f) else Color(0xFFFF9100).copy(alpha = 0.85f),
+                    RoundedCornerShape(8.dp),
+                  )
+                  .clickable {
+                    if (existingBbwp != null) {
+                      onRemoveIndicator(existingBbwp.id)
+                    } else {
+                      onAddIndicator(IndicatorType.BBWP)
+                      selectedTab = 0
+                    }
+                  }
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
+                  .testTag("toggle_preset_bbwp"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Bollinger Band Width Percentile (BBWP)",
+                    color = Color(0xFFFF9100),
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                  )
+                  Spacer(modifier = Modifier.height(2.dp))
+                  Text(
+                    text = "Percentil de volatilidad (0–100) con espectro de color y barras extremas rojas/azules",
+                    color = marketColors.textSecondary,
+                    fontFamily = InterFontFamily,
+                    fontSize = 11.5.sp,
+                  )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (isAdded) marketColors.lossPill else Color(0xFFFF8C00))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                  Text(
+                    text = if (isAdded) "Quitar" else "+ Agregar",
+                    color = if (isAdded) marketColors.textPrimary else Color(0xFF071318),
                     fontFamily = InterFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
@@ -1518,4 +1768,456 @@ private fun SheetTabPill(
 
 private fun fmtEditable(value: Double): String {
   return if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()
+}
+
+@Composable
+internal fun ClearAllIndicatorsButton(
+  addedCount: Int,
+  onClick: () -> Unit,
+  testTagName: String,
+  modifier: Modifier = Modifier,
+) {
+  val marketColors = LocalMarketColors.current
+  val hasAdded = addedCount > 0
+
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(8.dp))
+      .background(if (hasAdded) marketColors.lossPill.copy(alpha = 0.14f) else marketColors.tabSurface)
+      .border(
+        1.dp,
+        if (hasAdded) marketColors.lossPill.copy(alpha = 0.72f) else marketColors.border,
+        RoundedCornerShape(8.dp),
+      )
+      .clickable(enabled = hasAdded) { onClick() }
+      .padding(horizontal = 12.dp, vertical = 10.dp)
+      .testTag(testTagName),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.weight(1f),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.DeleteSweep,
+        contentDescription = "Quitar todos los indicadores añadidos",
+        tint = if (hasAdded) marketColors.lossPill else marketColors.textMuted,
+        modifier = Modifier.size(18.dp),
+      )
+      Text(
+        text = if (hasAdded) "Quitar todos los indicadores añadidos" else "Sin indicadores añadidos",
+        color = if (hasAdded) marketColors.lossPill else marketColors.textMuted,
+        fontFamily = InterFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.5.sp,
+      )
+    }
+
+    if (hasAdded) {
+      Box(
+        modifier = Modifier
+          .clip(RoundedCornerShape(5.dp))
+          .background(marketColors.lossPill)
+          .padding(horizontal = 8.dp, vertical = 3.dp),
+      ) {
+        Text(
+          text = "Quitar ($addedCount)",
+          color = Color.White,
+          fontFamily = InterFontFamily,
+          fontWeight = FontWeight.Bold,
+          fontSize = 11.sp,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+internal fun EmaManagerSection(
+  emaSlots: List<EmaSlotConfig>,
+  onAddEmaSlot: () -> Unit,
+  onUpdateEmaSlotPeriod: (String, Int) -> Unit,
+  onUpdateEmaSlotColor: (String, Long) -> Unit = { _, _ -> },
+  onRemoveEmaSlot: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val marketColors = LocalMarketColors.current
+  val canAddMore = emaSlots.size < EmaSlotConfig.MAX_EMAS
+  val accentGold = Color(0xFFF5B731)
+  var colorPickingSlotIndex by remember { mutableStateOf<Int?>(null) }
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(10.dp))
+      .background(marketColors.tabSurface)
+      .border(
+        1.dp,
+        if (emaSlots.isNotEmpty()) accentGold.copy(alpha = 0.65f) else marketColors.border,
+        RoundedCornerShape(10.dp),
+      )
+      .padding(12.dp)
+      .testTag("ema_manager_section"),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = "Media Móvil Exponencial",
+            color = accentGold,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.5.sp,
+          )
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(4.dp))
+              .background(accentGold.copy(alpha = 0.16f))
+              .padding(horizontal = 6.dp, vertical = 1.dp),
+          ) {
+            Text(
+              text = "${emaSlots.size}/${EmaSlotConfig.MAX_EMAS}",
+              color = accentGold,
+              fontFamily = RobotoMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = 10.5.sp,
+            )
+          }
+        }
+        Text(
+          text = "Hasta 4 EMAs · Toca el círculo de color para personalizarlo",
+          color = marketColors.textSecondary,
+          fontFamily = InterFontFamily,
+          fontSize = 11.sp,
+        )
+      }
+
+      Spacer(modifier = Modifier.width(8.dp))
+
+      Row(
+        modifier = Modifier
+          .clip(RoundedCornerShape(6.dp))
+          .background(if (canAddMore) accentGold else marketColors.background)
+          .border(
+            1.dp,
+            if (canAddMore) accentGold else marketColors.border,
+            RoundedCornerShape(6.dp),
+          )
+          .clickable(enabled = canAddMore) { onAddEmaSlot() }
+          .padding(horizontal = 10.dp, vertical = 7.dp)
+          .testTag("add_ema_slot_button"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        if (canAddMore) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = "Añadir EMA",
+            tint = Color(0xFF071318),
+            modifier = Modifier.size(14.dp),
+          )
+        }
+        Text(
+          text = if (canAddMore) "EMA" else "Máx. 4",
+          color = if (canAddMore) Color(0xFF071318) else marketColors.textMuted,
+          fontFamily = InterFontFamily,
+          fontWeight = FontWeight.Bold,
+          fontSize = 11.5.sp,
+        )
+      }
+    }
+
+    if (emaSlots.isNotEmpty()) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        emaSlots.forEachIndexed { index, slot ->
+          EmaSlotEditorRow(
+            index = index,
+            slot = slot,
+            onPeriodChange = { newPeriod -> onUpdateEmaSlotPeriod(slot.id, newPeriod) },
+            onPickColorClick = { colorPickingSlotIndex = index },
+            onRemove = { onRemoveEmaSlot(slot.id) },
+          )
+        }
+      }
+    }
+  }
+
+  val activeColorIndex = colorPickingSlotIndex
+  val targetSlot = activeColorIndex?.let { emaSlots.getOrNull(it) }
+  if (activeColorIndex != null && targetSlot != null) {
+    EmaColorPickerDialog(
+      emaLabel = "EMA ${activeColorIndex + 1}",
+      period = targetSlot.period,
+      initialColorHex = targetSlot.colorHex,
+      onConfirmColor = { chosenHex ->
+        onUpdateEmaSlotColor(targetSlot.id, chosenHex)
+        colorPickingSlotIndex = null
+      },
+      onDismiss = { colorPickingSlotIndex = null },
+    )
+  }
+}
+
+@Composable
+private fun EmaSlotEditorRow(
+  index: Int,
+  slot: EmaSlotConfig,
+  onPeriodChange: (Int) -> Unit,
+  onPickColorClick: () -> Unit,
+  onRemove: () -> Unit,
+) {
+  val marketColors = LocalMarketColors.current
+  var periodText by remember(slot.id) { mutableStateOf(slot.period.toString()) }
+  var presetsExpanded by remember(slot.id) { mutableStateOf(false) }
+
+  LaunchedEffect(slot.period) {
+    val parsed = periodText.toIntOrNull()
+    if (parsed != slot.period) {
+      periodText = slot.period.toString()
+    }
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(8.dp))
+      .background(marketColors.background.copy(alpha = 0.72f))
+      .border(1.dp, slot.color.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+      .padding(horizontal = 10.dp, vertical = 8.dp)
+      .testTag("ema_slot_row_$index"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      // Left: Tappable Color swatch button + EMA label (tap label to expand quick presets)
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(slot.color.copy(alpha = 0.16f))
+            .border(1.dp, slot.color.copy(alpha = 0.65f), CircleShape)
+            .clickable { onPickColorClick() }
+            .testTag("ema_color_swatch_$index"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(16.dp)
+              .clip(CircleShape)
+              .background(slot.color)
+              .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+          )
+        }
+        Row(
+          modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable { presetsExpanded = !presetsExpanded }
+            .padding(horizontal = 3.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+          Text(
+            text = "EMA ${index + 1}",
+            color = marketColors.textPrimary,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+          )
+          Icon(
+            imageVector = if (presetsExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            contentDescription = "Períodos rápidos",
+            tint = marketColors.textSecondary,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+
+      // Right: [ - ] [ numeric period input ] [ + ]  [ X ]
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(marketColors.tabSurface)
+            .border(1.dp, marketColors.border, RoundedCornerShape(6.dp))
+            .clickable {
+              val next = (slot.period - 1).coerceAtLeast(EmaSlotConfig.MIN_PERIOD)
+              onPeriodChange(next)
+            }
+            .testTag("ema_dec_$index"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Remove,
+            contentDescription = "Disminuir período",
+            tint = marketColors.textPrimary,
+            modifier = Modifier.size(15.dp),
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .width(56.dp)
+            .height(30.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(marketColors.headerBackground)
+            .border(1.dp, slot.color.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          BasicTextField(
+            value = periodText,
+            onValueChange = { raw ->
+              val digits = raw.filter { it.isDigit() }.take(3)
+              periodText = digits
+              val parsed = digits.toIntOrNull()
+              if (parsed != null && parsed >= EmaSlotConfig.MIN_PERIOD) {
+                onPeriodChange(parsed.coerceAtMost(EmaSlotConfig.MAX_PERIOD))
+              }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            cursorBrush = SolidColor(slot.color),
+            textStyle = TextStyle(
+              color = slot.color,
+              fontFamily = RobotoMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = 13.sp,
+              textAlign = TextAlign.Center,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("ema_period_input_$index"),
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(marketColors.tabSurface)
+            .border(1.dp, marketColors.border, RoundedCornerShape(6.dp))
+            .clickable {
+              val next = (slot.period + 1).coerceAtMost(EmaSlotConfig.MAX_PERIOD)
+              onPeriodChange(next)
+            }
+            .testTag("ema_inc_$index"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = "Aumentar período",
+            tint = marketColors.textPrimary,
+            modifier = Modifier.size(15.dp),
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(marketColors.lossPill.copy(alpha = 0.16f))
+            .border(1.dp, marketColors.lossPill.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+            .clickable { onRemove() }
+            .testTag("ema_remove_$index"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "Quitar EMA",
+            tint = marketColors.lossPill,
+            modifier = Modifier.size(15.dp),
+          )
+        }
+      }
+    }
+
+    AnimatedVisibility(visible = presetsExpanded) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(slot.color.copy(alpha = 0.16f))
+            .border(1.dp, slot.color.copy(alpha = 0.75f), RoundedCornerShape(5.dp))
+            .clickable { onPickColorClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(9.dp)
+              .clip(CircleShape)
+              .background(slot.color),
+          )
+          Text(
+            text = "Color",
+            color = slot.color,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+          )
+        }
+        Text(
+          text = "Rápido:",
+          color = marketColors.textMuted,
+          fontFamily = InterFontFamily,
+          fontSize = 10.5.sp,
+        )
+        EmaSlotConfig.quickPeriodPresets.forEach { preset ->
+          val selected = slot.period == preset
+          Box(
+            modifier = Modifier
+              .clip(RoundedCornerShape(5.dp))
+              .background(if (selected) slot.color.copy(alpha = 0.22f) else marketColors.tabSurface)
+              .border(
+                1.dp,
+                if (selected) slot.color else marketColors.border,
+                RoundedCornerShape(5.dp),
+              )
+              .clickable {
+                periodText = preset.toString()
+                onPeriodChange(preset)
+              }
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+          ) {
+            Text(
+              text = preset.toString(),
+              color = if (selected) slot.color else marketColors.textSecondary,
+              fontFamily = RobotoMonoFontFamily,
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+              fontSize = 11.sp,
+            )
+          }
+        }
+      }
+    }
+  }
 }

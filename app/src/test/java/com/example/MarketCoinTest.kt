@@ -286,4 +286,283 @@ class MarketCoinTest {
     assertEquals(listOf("BANUSDT"), underFiltered.map { it.symbol })
     assertEquals(3, com.example.data.model.VolumeFilterMode.entries.size)
   }
+
+  @Test
+  fun multiChartDefaults_use1m5m15m1hAndSingleWhiteAdxLineWithAo() {
+    val defaults = com.example.data.preferences.FavoritesRepository.defaultMultiChartTimeframes
+    assertEquals(listOf("1m", "5m", "15m", "1h"), defaults.map { it.apiValue })
+
+    val parsedDefault = com.example.data.preferences.FavoritesRepository.parseMultiChartSlots(null)
+    assertEquals(listOf("1m", "5m", "15m", "1h"), parsedDefault.map { it.apiValue })
+
+    val customParsed = com.example.data.preferences.FavoritesRepository.parseMultiChartSlots("1m,5m,15m,4h")
+    assertEquals(listOf("1m", "5m", "15m", "4h"), customParsed.map { it.apiValue })
+
+    val candles = (0 until 60).map { i ->
+      val price = 50.0 + i * 0.4
+      KlineCandle(
+        openTimeMillis = 1_700_000_000_000L + i * 60_000L,
+        open = price,
+        high = price + 1.0,
+        low = price - 0.5,
+        close = price + 0.5,
+        volume = 100.0,
+        closeTimeMillis = 1_700_000_059_999L + i * 60_000L,
+      )
+    }
+    val computed = IndicatorCalculator.computeAll(candles, IndicatorConfig.defaultIndicators)
+    assertEquals(2, computed.size)
+
+    val aoHist = computed[0].series.first() as IndicatorSeries.Histogram
+    assertEquals(0xFF00A896, aoHist.positiveRisingColor)
+    assertEquals(0xFF00A896, aoHist.negativeRisingColor)
+    assertEquals(0xFFF23645, aoHist.positiveFallingColor)
+    assertEquals(0xFFF23645, aoHist.negativeFallingColor)
+    assertNotNull(aoHist.values.last())
+
+    val adxComputed = computed[1]
+    assertEquals(1, adxComputed.series.size)
+    val adxLine = adxComputed.series.first() as IndicatorSeries.Line
+    assertEquals("ADX", adxLine.name)
+    assertEquals(0xFFFFFFFF, adxLine.colorHex)
+    assertEquals(null, adxComputed.fixedRange)
+    assertNotNull(adxLine.values.last())
+  }
+
+  @Test
+  fun multiChartPage2Defaults_andCustomSlotParsing() {
+    val page2Defaults = com.example.data.preferences.FavoritesRepository.defaultMultiChartPage2Timeframes
+    assertEquals(listOf("30m", "4h", "1d", "1w"), page2Defaults.map { it.apiValue })
+
+    val parsedDefault = com.example.data.preferences.FavoritesRepository.parseMultiChartSlots(
+      raw = null,
+      defaults = page2Defaults,
+    )
+    assertEquals(listOf("30m", "4h", "1d", "1w"), parsedDefault.map { it.apiValue })
+
+    val parsedCustom = com.example.data.preferences.FavoritesRepository.parseMultiChartSlots(
+      raw = "3m,15m,2h,1d",
+      defaults = page2Defaults,
+    )
+    assertEquals(listOf("3m", "15m", "2h", "1d"), parsedCustom.map { it.apiValue })
+
+    val parsedPartial = com.example.data.preferences.FavoritesRepository.parseMultiChartSlots(
+      raw = "2h,invalid",
+      defaults = page2Defaults,
+    )
+    assertEquals(listOf("2h", "4h", "1d", "1w"), parsedPartial.map { it.apiValue })
+
+    val page3Defaults = com.example.data.preferences.FavoritesRepository.defaultMultiChartPage3Timeframes
+    assertEquals(listOf("2h", "6h", "12h", "3d"), page3Defaults.map { it.apiValue })
+    val parsedPage3 = com.example.data.preferences.FavoritesRepository.parseMultiChartSlots(
+      raw = "3m,10m,1h,4h",
+      defaults = page3Defaults,
+    )
+    assertEquals(listOf("3m", "10m", "1h", "4h"), parsedPage3.map { it.apiValue })
+  }
+
+  @Test
+  fun koncorde20_computesVerdeMarronAzulAndRedMedia() {
+    val candles = (0 until 100).map { i ->
+      val wave = kotlin.math.sin(i * 0.25) * 4.0
+      val base = 100.0 + i * 0.3 + wave
+      val vol = 1000.0 + (if (i % 2 == 0) 450.0 else -250.0) + (i % 5) * 120.0
+      KlineCandle(
+        openTimeMillis = 1_700_000_000_000L + i * 60_000L,
+        open = base,
+        high = base + 1.8,
+        low = base - 1.4,
+        close = base + if (i % 3 == 0) -0.7 else 0.9,
+        volume = vol,
+        closeTimeMillis = 1_700_000_059_999L + i * 60_000L,
+      )
+    }
+    val config = IndicatorConfig(
+      id = "test_koncorde",
+      type = IndicatorType.KONCORDE,
+    )
+    val computed = IndicatorCalculator.compute(candles, config)
+    assertEquals(6, computed.series.size)
+    assertEquals(listOf(0.0, 50.0), computed.referenceLevels)
+
+    val verde = computed.series[0] as IndicatorSeries.Area
+    val marronLine = computed.series[3] as IndicatorSeries.Line
+    val azul = computed.series[4] as IndicatorSeries.Area
+    val media = computed.series[5] as IndicatorSeries.Line
+
+    assertEquals("V", verde.name)
+    assertEquals(0xFF39B54A, verde.fillColorHex)
+    assertEquals("M", marronLine.name)
+    assertEquals("A", azul.name)
+    assertEquals(0xFF00DDF5, azul.fillColorHex)
+    assertEquals("Med", media.name)
+    assertEquals(0xFFD92B2B, media.colorHex)
+
+    assertNotNull(verde.values.last())
+    assertNotNull(marronLine.values.last())
+    assertNotNull(azul.values.last())
+    assertNotNull(media.values.last())
+    assertTrue(verde.values.count { it != null } >= 60)
+    assertTrue(azul.values.count { it != null } >= 70)
+    assertTrue(media.values.count { it != null } >= 50)
+  }
+
+  @Test
+  fun vmcCipherB_computesWaveTrendMfiStochRsiCrossesAndRibbon() {
+    val candles = (0 until 140).map { i ->
+      val wave = kotlin.math.sin(i * 0.22) * 8.0 + kotlin.math.cos(i * 0.08) * 3.0
+      val base = 100.0 + wave + i * 0.05
+      val bullish = kotlin.math.sin(i * 0.16) >= 0.0
+      val open = if (bullish) base - 1.2 else base + 1.2
+      val close = if (bullish) base + 1.4 else base - 1.4
+      KlineCandle(
+        openTimeMillis = 1_700_000_000_000L + i * 60_000L,
+        open = open,
+        high = maxOf(open, close) + 0.9,
+        low = minOf(open, close) - 0.9,
+        close = close,
+        volume = 1200.0 + (i % 7) * 180.0,
+        closeTimeMillis = 1_700_000_059_999L + i * 60_000L,
+      )
+    }
+    val config = IndicatorConfig(
+      id = "test_vmc_cipher_b",
+      type = IndicatorType.VMC_CIPHER_B,
+    )
+    val computed = IndicatorCalculator.compute(candles, config)
+    assertEquals(11, computed.series.size)
+    assertEquals(listOf(-60.0, 0.0, 60.0, 100.0), computed.referenceLevels)
+
+    val wt1 = computed.series[0] as IndicatorSeries.Area
+    val wt2 = computed.series[1] as IndicatorSeries.Area
+    val mfiPos = computed.series[2] as IndicatorSeries.Area
+    val mfiNeg = computed.series[3] as IndicatorSeries.Area
+    val stochD = computed.series[4] as IndicatorSeries.Line
+    val stochK = computed.series[5] as IndicatorSeries.Line
+    val bullCross = computed.series[6] as IndicatorSeries.Dots
+    val bearCross = computed.series[7] as IndicatorSeries.Dots
+    val ribbon = computed.series[10] as IndicatorSeries.BottomRibbon
+
+    assertEquals("WT1", wt1.name)
+    assertEquals("WT2", wt2.name)
+    assertEquals("SRSI", stochK.name)
+    assertEquals(0xFF2563D8, wt2.fillColorHex)
+    assertEquals(0xFFEB7D24, stochK.colorHex)
+    assertEquals(0xFF5B3A99, stochD.colorHex)
+
+    assertNotNull(wt1.values.last())
+    assertNotNull(wt2.values.last())
+    assertNotNull(stochK.values.last())
+    assertTrue(wt1.values.count { it != null } >= 100)
+    assertTrue(mfiPos.values.any { (it ?: 0.0) > 0.0 })
+    assertTrue(mfiNeg.values.any { (it ?: 0.0) < 0.0 })
+    assertTrue(bullCross.values.any { it != null })
+    assertTrue(bearCross.values.any { it != null })
+    assertTrue(ribbon.values.any { it == true })
+    assertTrue(ribbon.values.any { it == false })
+  }
+
+  @Test
+  fun bbwp_computesPercentileAndTriggersHighAndLowExtremeBars() {
+    val candles = (0 until 120).map { i ->
+      // Low-volatility flat phase (0..35), moderate wave (36..75), sudden volatility spike (76..95), then tight squeeze (96..119)
+      val offset = when {
+        i < 35 -> kotlin.math.sin(i * 0.4) * 1.2
+        i < 75 -> kotlin.math.sin(i * 0.35) * 3.0
+        i < 95 -> kotlin.math.sin(i * 0.7) * 18.0
+        else -> kotlin.math.sin(i * 0.2) * 0.15
+      }
+      val close = 100.0 + offset
+      KlineCandle(
+        openTimeMillis = 1_700_000_000_000L + i * 60_000L,
+        open = close - 0.1,
+        high = close + 0.5,
+        low = close - 0.5,
+        close = close,
+        volume = 1000.0,
+        closeTimeMillis = 1_700_000_059_999L + i * 60_000L,
+      )
+    }
+    val config = IndicatorConfig(
+      id = "test_bbwp",
+      type = IndicatorType.BBWP,
+    )
+    val computed = IndicatorCalculator.compute(candles, config)
+    assertEquals(2, computed.series.size)
+    assertEquals(listOf(0.0, 2.0, 50.0, 98.0, 100.0), computed.referenceLevels)
+
+    val bars = computed.series[0] as IndicatorSeries.VerticalBars
+    val line = computed.series[1] as IndicatorSeries.SpectrumLine
+
+    assertEquals("BBWP", line.name)
+    assertNotNull(line.values.last())
+    assertTrue(line.values.filterNotNull().all { it in 0.0..100.0 })
+    assertTrue(line.values.count { it != null } >= 90)
+    // Volatility explosion triggers extreme high (red = 1) vertical bars
+    assertTrue(bars.values.any { it == 1 })
+    // Subsequent tight compression triggers extreme low (blue = -1) vertical bars
+    assertTrue(bars.values.any { it == -1 })
+  }
+
+  @Test
+  fun sharedEmas_enforcesMax4LimitAndComputesVariablePeriods() {
+    val fiveSlots = listOf(
+      com.example.data.model.EmaSlotConfig("a", 9, 0xFFF5B731),
+      com.example.data.model.EmaSlotConfig("b", 21, 0xFF29B6F6),
+      com.example.data.model.EmaSlotConfig("c", 55, 0xFFE040FB),
+      com.example.data.model.EmaSlotConfig("d", 200, 0xFFFF7043),
+      com.example.data.model.EmaSlotConfig("e", 300, 0xFFFFFFFF),
+    )
+    val serialized = com.example.data.preferences.FavoritesRepository.serializeSharedEmas(fiveSlots)
+    val parsed = com.example.data.preferences.FavoritesRepository.parseSharedEmas(serialized)
+    assertEquals(4, parsed.size)
+    assertEquals(listOf(9, 21, 55, 200), parsed.map { it.period })
+
+    val candles = (0 until 80).map { i ->
+      val close = 50.0 + i * 0.6
+      KlineCandle(
+        openTimeMillis = 1_700_000_000_000L + i * 60_000L,
+        open = close - 0.2,
+        high = close + 0.5,
+        low = close - 0.5,
+        close = close,
+        volume = 500.0,
+        closeTimeMillis = 1_700_000_059_999L + i * 60_000L,
+      )
+    }
+    val ema21Computed = IndicatorCalculator.compute(candles, parsed[1].toIndicatorConfig())
+    val ema21Line = ema21Computed.series.first() as IndicatorSeries.Line
+    assertEquals("EMA(21)", ema21Line.name)
+    assertEquals(0xFF29B6F6, ema21Line.colorHex)
+    assertNotNull(ema21Line.values.last())
+  }
+
+  @Test
+  fun sharedEmas_customColorRoundTripAndHsvConversion() {
+    val customHex = com.example.data.model.EmaSlotConfig.normalizeOpaqueColorHex(0x0012C89AL)
+    assertEquals(0xFF12C89AL, customHex)
+
+    val slot = com.example.data.model.EmaSlotConfig("c1", 34, customHex)
+    val serialized = com.example.data.preferences.FavoritesRepository.serializeSharedEmas(listOf(slot))
+    val parsed = com.example.data.preferences.FavoritesRepository.parseSharedEmas(serialized)
+    assertEquals(1, parsed.size)
+    assertEquals(0xFF12C89AL, parsed.first().colorHex)
+    assertEquals(0xFF12C89AL, parsed.first().toIndicatorConfig().colorHex)
+
+    val hsv = com.example.ui.chart.argbLongToHsv(0xFF12C89AL)
+    val roundTripped = com.example.ui.chart.hsvToArgbLong(hsv[0], hsv[1], hsv[2])
+    assertEquals("12C89A", com.example.ui.chart.formatRgbHex(roundTripped))
+  }
+
+  @Test
+  fun clearAllAddedIndicators_keepsOnlyDefaultAoAndAdx() {
+    val mixed = IndicatorConfig.defaultIndicators + listOf(
+      IndicatorConfig(id = "added_koncorde", type = IndicatorType.KONCORDE),
+      IndicatorConfig(id = "added_cipher", type = IndicatorType.VMC_CIPHER_B),
+      IndicatorConfig(id = "added_bbwp", type = IndicatorType.BBWP),
+      IndicatorConfig(id = "added_rsi", type = IndicatorType.RSI),
+    )
+    val remaining = com.example.data.preferences.FavoritesRepository.filterDefaultIndicatorsOnly(mixed)
+    assertEquals(listOf("default_ao", "default_adx"), remaining.map { it.id })
+  }
 }

@@ -41,7 +41,16 @@ object IndicatorCalculator {
         }
         ComputedIndicator(
           config = config,
-          series = listOf(IndicatorSeries.Histogram("AO", ao)),
+          series = listOf(
+            IndicatorSeries.Histogram(
+              name = "AO",
+              values = ao,
+              positiveRisingColor = 0xFF00A896,
+              positiveFallingColor = 0xFFF23645,
+              negativeRisingColor = 0xFF00A896,
+              negativeFallingColor = 0xFFF23645,
+            ),
+          ),
           referenceLevels = listOf(0.0),
         )
       }
@@ -49,17 +58,27 @@ object IndicatorCalculator {
       IndicatorType.ADX -> {
         val len = config.param1.toInt().coerceIn(2, 100)
         val smooth = config.param2.toInt().coerceIn(2, 100)
-        val (adx, plusDi, minusDi) = calculateAdx(highs, lows, closes, len, smooth)
+        val (adx, _, _) = calculateAdx(highs, lows, closes, len, smooth)
         ComputedIndicator(
           config = config,
           series = listOf(
-            IndicatorSeries.Line("ADX", adx, config.colorHex, 1.8f),
-            IndicatorSeries.Line("+DI", plusDi, 0xFF1B9E82, 1.3f),
-            IndicatorSeries.Line("-DI", minusDi, 0xFFD64554, 1.3f),
+            IndicatorSeries.Line("ADX", adx, config.colorHex, 1.35f),
           ),
-          referenceLevels = listOf(25.0),
-          fixedRange = 0.0 to 100.0,
+          referenceLevels = emptyList(),
+          fixedRange = null,
         )
+      }
+
+      IndicatorType.KONCORDE -> {
+        computeKoncorde(candles, config)
+      }
+
+      IndicatorType.VMC_CIPHER_B -> {
+        computeVmcCipherB(candles, config)
+      }
+
+      IndicatorType.BBWP -> {
+        computeBbwp(candles, config)
       }
 
       IndicatorType.RSI -> {
@@ -180,7 +199,7 @@ object IndicatorCalculator {
       }
 
       IndicatorType.EMA -> {
-        val len = config.param1.toInt().coerceIn(1, 300)
+        val len = config.param1.toInt().coerceIn(1, 500)
         ComputedIndicator(
           config = config,
           series = listOf(IndicatorSeries.Line("EMA($len)", ema(closes, len), config.colorHex, 1.7f)),
@@ -327,6 +346,529 @@ object IndicatorCalculator {
         )
       }
     }
+  }
+
+  private fun computeKoncorde(
+    candles: List<KlineCandle>,
+    config: IndicatorConfig,
+  ): ComputedIndicator {
+    val n = candles.size
+    val m = config.param1.toInt().coerceIn(2, 100)
+    val bbLen = config.param2.toInt().coerceIn(5, 100)
+    val stochLen = config.param3.toInt().coerceIn(5, 100)
+
+    val closes = candles.map { it.close }
+    val highs = candles.map { it.high }
+    val lows = candles.map { it.low }
+    val volumes = candles.map { it.volume }
+    val tprice = candles.map { (it.open + it.high + it.low + it.close) / 4.0 }
+
+    val xrsi = calculateRsi(tprice, 14)
+    val xmf = calculateMfi(highs, lows, closes, volumes, 14)
+
+    // Bollinger Oscillator on ohlc4
+    val bbBasis = sma(tprice, bbLen)
+    val bollosc = MutableList<Double?>(n) { null }
+    for (i in 0 until n) {
+      val basis = bbBasis[i] ?: continue
+      if (i < bbLen - 1) continue
+      var sumSq = 0.0
+      for (j in (i - bbLen + 1)..i) {
+        val d = tprice[j] - basis
+        sumSq += d * d
+      }
+      val sd = sqrt(sumSq / bbLen)
+      val upper = basis + 2.0 * sd
+      val lower = basis - 2.0 * sd
+      val denom = upper - lower
+      bollosc[i] = if (denom <= 1e-12) 50.0 else ((tprice[i] - lower) / denom) * 100.0
+    }
+
+    // Stochastic on ohlc4 smoothed by SMA(3)
+    val rawStoch = List(n) { i ->
+      if (i < stochLen - 1) null
+      else {
+        var hh = Double.NEGATIVE_INFINITY
+        var ll = Double.POSITIVE_INFINITY
+        for (j in (i - stochLen + 1)..i) {
+          if (highs[j] > hh) hh = highs[j]
+          if (lows[j] < ll) ll = lows[j]
+        }
+        val denom = hh - ll
+        if (denom <= 1e-12) 50.0 else ((tprice[i] - ll) / denom) * 100.0
+      }
+    }
+    val stoc = smaNullable(rawStoch, 3)
+
+    // PVI (Weak Hands / Verde) & NVI (Strong Hands / Azul)
+    val pvi = DoubleArray(n)
+    val nvi = DoubleArray(n)
+    if (n > 0) {
+      pvi[0] = 1.0
+      nvi[0] = 1.0
+      for (i in 1 until n) {
+        val pct = if (closes[i - 1] > 1e-12) (closes[i] - closes[i - 1]) / closes[i - 1] else 0.0
+        pvi[i] = if (volumes[i] > volumes[i - 1]) pvi[i - 1] + pct * pvi[i - 1] else pvi[i - 1]
+        nvi[i] = if (volumes[i] < volumes[i - 1]) nvi[i - 1] + pct * nvi[i - 1] else nvi[i - 1]
+      }
+    }
+    val pviList = pvi.toList()
+    val nviList = nvi.toList()
+    val pvim = ema(pviList, m)
+    val nvim = ema(nviList, m)
+
+    val oscp = MutableList<Double?>(n) { null }
+    val azul = MutableList<Double?>(n) { null }
+    for (i in 0 until n) {
+      val pm = pvim[i]
+      if (pm != null) {
+        val start = max(0, i - 89)
+        var pMax = Double.NEGATIVE_INFINITY
+        var pMin = Double.POSITIVE_INFINITY
+        for (j in start..i) {
+          val v = pvim[j] ?: continue
+          if (v > pMax) pMax = v
+          if (v < pMin) pMin = v
+        }
+        val span = pMax - pMin
+        oscp[i] = if (span > 1e-12) (((pvi[i] - pm) * 100.0) / span).coerceIn(-120.0, 120.0) else 0.0
+      }
+
+      val nm = nvim[i]
+      if (nm != null) {
+        val start = max(0, i - 89)
+        var nMax = Double.NEGATIVE_INFINITY
+        var nMin = Double.POSITIVE_INFINITY
+        for (j in start..i) {
+          val v = nvim[j] ?: continue
+          if (v > nMax) nMax = v
+          if (v < nMin) nMin = v
+        }
+        val span = nMax - nMin
+        azul[i] = if (span > 1e-12) (((nvi[i] - nm) * 100.0) / span).coerceIn(-120.0, 140.0) else 0.0
+      }
+    }
+
+    val marron = MutableList<Double?>(n) { null }
+    val verde = MutableList<Double?>(n) { null }
+    val marronBase = MutableList<Double?>(n) { null }
+    for (i in 0 until n) {
+      val r = xrsi[i]
+      val mf = xmf[i]
+      val bb = bollosc[i]
+      val st = stoc[i]
+      if (r != null && mf != null && bb != null && st != null) {
+        val mVal = (r + mf + bb + (st / 3.0)) / 2.0
+        val vVal = mVal + (oscp[i] ?: 0.0)
+        marron[i] = mVal
+        verde[i] = vVal
+        marronBase[i] = min(mVal, vVal)
+      }
+    }
+    val media = emaNullable(marron, m)
+
+    return ComputedIndicator(
+      config = config,
+      series = listOf(
+        // 1. Weak Hands (Green cap when verde > marron)
+        IndicatorSeries.Area(
+          name = "V",
+          values = verde,
+          fillColorHex = 0xFF39B54A,
+          fillAlpha = 0.90f,
+          outlineColorHex = 0xFF0A6818,
+          outlineWidthDp = 1.2f,
+          baseline = 0.0,
+        ),
+        // 2. Darker brown strip visible where verde < marron (weak hands distributing)
+        IndicatorSeries.Area(
+          name = "",
+          values = marron,
+          fillColorHex = 0xFF8E6744,
+          fillAlpha = 0.92f,
+          outlineColorHex = 0xFF5D3A1A,
+          outlineWidthDp = 1.1f,
+          baseline = 0.0,
+        ),
+        // 3. Main warm sand/khaki trend mountain from 0 to min(marron, verde)
+        IndicatorSeries.Area(
+          name = "",
+          values = marronBase,
+          fillColorHex = 0xFFBEB77A,
+          fillAlpha = 0.96f,
+          outlineColorHex = 0xFF0A6818,
+          outlineWidthDp = 1.0f,
+          baseline = 0.0,
+        ),
+        // 4. Crisp dark brown trend crest line
+        IndicatorSeries.Line(
+          name = "M",
+          values = marron,
+          colorHex = 0xFF5D3A1A,
+          strokeWidthDp = 1.15f,
+        ),
+        // 5. Strong Hands (Bright cyan area with blue outline, positive & negative around 0)
+        IndicatorSeries.Area(
+          name = "A",
+          values = azul,
+          fillColorHex = 0xFF00DDF5,
+          fillAlpha = 0.94f,
+          outlineColorHex = 0xFF0055FF,
+          outlineWidthDp = 1.25f,
+          baseline = 0.0,
+        ),
+        // 6. Red signal moving average EMA(15) on marron
+        IndicatorSeries.Line(
+          name = "Med",
+          values = media,
+          colorHex = 0xFFD92B2B,
+          strokeWidthDp = 1.45f,
+        ),
+      ),
+      referenceLevels = listOf(0.0, 50.0),
+      fixedRange = null,
+    )
+  }
+
+  private fun computeVmcCipherB(
+    candles: List<KlineCandle>,
+    config: IndicatorConfig,
+  ): ComputedIndicator {
+    val n = candles.size
+    val wtChannelLen = config.param1.toInt().coerceIn(2, 60)
+    val wtAverageLen = config.param2.toInt().coerceIn(2, 100)
+    val mfiPeriod = config.param3.toInt().coerceIn(5, 120)
+
+    val closes = candles.map { it.close }
+    val highs = candles.map { it.high }
+    val lows = candles.map { it.low }
+    val hlc3 = candles.map { (it.high + it.low + it.close) / 3.0 }
+
+    // 1. WaveTrend (WT1 & WT2)
+    val esa = ema(hlc3, wtChannelLen)
+    val absDiff = List(n) { i ->
+      val e = esa[i]
+      if (e != null) abs(hlc3[i] - e) else null
+    }
+    val de = emaNullable(absDiff, wtChannelLen)
+    val ci = List(n) { i ->
+      val e = esa[i]
+      val d = de[i]
+      if (e != null && d != null && d > 1e-12) ((hlc3[i] - e) / (0.015 * d)).coerceIn(-130.0, 130.0)
+      else if (e != null && d != null) 0.0
+      else null
+    }
+    val wt1 = emaNullable(ci, wtAverageLen)
+    val wt2 = smaNullable(wt1, 3)
+
+    // 2. RSI + MFI Money Flow wave (exact VMC Cipher B formula: sma((close-open)/(high-low) * 150, period) - 2.5)
+    val rawFlow = List(n) { i ->
+      val range = highs[i] - lows[i]
+      if (range > 1e-12) ((closes[i] - candles[i].open) / range) * 150.0 else 0.0
+    }
+    val effMfiLen = min(mfiPeriod, max(5, n / 2))
+    val mfiSmooth = sma(rawFlow, effMfiLen)
+    val mfiPos = MutableList<Double?>(n) { null }
+    val mfiNeg = MutableList<Double?>(n) { null }
+    val mfiRibbon = MutableList<Boolean?>(n) { null }
+    for (i in 0 until n) {
+      val v = mfiSmooth[i]?.let { it - 2.5 }
+      if (v != null) {
+        mfiPos[i] = if (v >= 0.0) v else 0.0
+        mfiNeg[i] = if (v < 0.0) v else 0.0
+        mfiRibbon[i] = v >= 0.0
+      } else {
+        // Fallback early ribbon from wt1 - wt2 before MFI warms up
+        val w1 = wt1[i]
+        val w2 = wt2[i]
+        if (w1 != null && w2 != null) {
+          mfiRibbon[i] = w1 >= w2
+        }
+      }
+    }
+
+    // 3. Stochastic RSI (K = orange, D = purple, range 0..100)
+    val rsi14 = calculateRsi(closes, 14)
+    val rawStochRsi = List(n) { i ->
+      val rNow = rsi14[i] ?: return@List null
+      if (i < 27) return@List null
+      var hh = Double.NEGATIVE_INFINITY
+      var ll = Double.POSITIVE_INFINITY
+      for (j in (i - 13)..i) {
+        val rv = rsi14[j] ?: continue
+        if (rv > hh) hh = rv
+        if (rv < ll) ll = rv
+      }
+      val span = hh - ll
+      if (span <= 1e-12) 50.0 else ((rNow - ll) / span) * 100.0
+    }
+    val stochK = smaNullable(rawStochRsi, 3)
+    val stochD = smaNullable(stochK, 3)
+
+    // 4. WaveTrend Cross Dots (Green bullish cross, Red bearish cross)
+    val bullCrossDots = MutableList<Double?>(n) { null }
+    val bearCrossDots = MutableList<Double?>(n) { null }
+    for (i in 1 until n) {
+      val w1Prev = wt1[i - 1]
+      val w2Prev = wt2[i - 1]
+      val w1Now = wt1[i]
+      val w2Now = wt2[i]
+      if (w1Prev != null && w2Prev != null && w1Now != null && w2Now != null) {
+        if (w1Prev < w2Prev && w1Now >= w2Now) {
+          bullCrossDots[i] = w2Now
+        } else if (w1Prev > w2Prev && w1Now <= w2Now) {
+          bearCrossDots[i] = w2Now
+        }
+      }
+    }
+
+    // 5. Regular WT Divergences (Bullish & Bearish fractal pivots)
+    val bullDivDots = MutableList<Double?>(n) { null }
+    val bearDivDots = MutableList<Double?>(n) { null }
+    var lastTopWt: Double? = null
+    var lastTopHigh: Double? = null
+    var lastBotWt: Double? = null
+    var lastBotLow: Double? = null
+    for (i in 2 until n - 2) {
+      val c = wt2[i] ?: continue
+      val l1 = wt2[i - 1] ?: continue
+      val l2 = wt2[i - 2] ?: continue
+      val r1 = wt2[i + 1] ?: continue
+      val r2 = wt2[i + 2] ?: continue
+
+      // Local top fractal
+      if (c > l1 && c >= l2 && c > r1 && c >= r2 && c > 0.0) {
+        val prevWt = lastTopWt
+        val prevH = lastTopHigh
+        if (prevWt != null && prevH != null && highs[i] > prevH && c < prevWt) {
+          bearDivDots[i] = 105.0
+        }
+        lastTopWt = c
+        lastTopHigh = highs[i]
+      }
+      // Local bottom fractal
+      if (c < l1 && c <= l2 && c < r1 && c <= r2 && c < 0.0) {
+        val prevWt = lastBotWt
+        val prevL = lastBotLow
+        if (prevWt != null && prevL != null && lows[i] < prevL && c > prevWt) {
+          bullDivDots[i] = -105.0
+        }
+        lastBotWt = c
+        lastBotLow = lows[i]
+      }
+    }
+
+    return ComputedIndicator(
+      config = config,
+      series = listOf(
+        // 1. Light blue WaveTrend WT1 backing
+        IndicatorSeries.Area(
+          name = "WT1",
+          values = wt1,
+          fillColorHex = 0xFF6EA8FE,
+          fillAlpha = 0.68f,
+          outlineColorHex = 0xFF8AB8FF,
+          outlineWidthDp = 0.85f,
+          baseline = 0.0,
+        ),
+        // 2. Deep cobalt blue WaveTrend WT2 body
+        IndicatorSeries.Area(
+          name = "WT2",
+          values = wt2,
+          fillColorHex = 0xFF2563D8,
+          fillAlpha = 0.90f,
+          outlineColorHex = 0xFF1D4FB8,
+          outlineWidthDp = 1.0f,
+          baseline = 0.0,
+        ),
+        // 3. Green positive Money Flow wave
+        IndicatorSeries.Area(
+          name = "",
+          values = mfiPos,
+          fillColorHex = 0xFF2BB656,
+          fillAlpha = 0.78f,
+          outlineColorHex = 0xFF219645,
+          outlineWidthDp = 0.9f,
+          baseline = 0.0,
+        ),
+        // 4. Burgundy/red negative Money Flow wave
+        IndicatorSeries.Area(
+          name = "",
+          values = mfiNeg,
+          fillColorHex = 0xFFA63D49,
+          fillAlpha = 0.80f,
+          outlineColorHex = 0xFF8C2D38,
+          outlineWidthDp = 0.9f,
+          baseline = 0.0,
+        ),
+        // 5. Stoch RSI D (dark purple) & K (bright orange)
+        IndicatorSeries.Line(
+          name = "",
+          values = stochD,
+          colorHex = 0xFF5B3A99,
+          strokeWidthDp = 1.0f,
+        ),
+        IndicatorSeries.Line(
+          name = "SRSI",
+          values = stochK,
+          colorHex = 0xFFEB7D24,
+          strokeWidthDp = 1.3f,
+        ),
+        // 6. Green & Red WT Cross Dots
+        IndicatorSeries.Dots(
+          name = "",
+          values = bullCrossDots,
+          colorHex = 0xFF00E676,
+          radiusDp = 2.6f,
+        ),
+        IndicatorSeries.Dots(
+          name = "",
+          values = bearCrossDots,
+          colorHex = 0xFFFF5252,
+          radiusDp = 2.6f,
+        ),
+        // 7. Divergence Dots (top red / bottom green)
+        IndicatorSeries.Dots(
+          name = "",
+          values = bearDivDots,
+          colorHex = 0xFFD50000,
+          radiusDp = 1.9f,
+        ),
+        IndicatorSeries.Dots(
+          name = "",
+          values = bullDivDots,
+          colorHex = 0xFF00C853,
+          radiusDp = 1.9f,
+        ),
+        // 8. Bottom red/green momentum trend strip
+        IndicatorSeries.BottomRibbon(
+          name = "",
+          values = mfiRibbon,
+          positiveColorHex = 0xFF2EE64B,
+          negativeColorHex = 0xFFFF2E2E,
+        ),
+      ),
+      referenceLevels = listOf(-60.0, 0.0, 60.0, 100.0),
+      fixedRange = null,
+    )
+  }
+
+  private fun computeBbwp(
+    candles: List<KlineCandle>,
+    config: IndicatorConfig,
+  ): ComputedIndicator {
+    val n = candles.size
+    val basisLen = config.param1.toInt().coerceIn(2, 100)
+    val lookback = config.param2.toInt().coerceIn(10, 500)
+    val highExtreme = config.param3.coerceIn(70.0, 100.0)
+    val lowExtreme = (100.0 - highExtreme).coerceIn(0.0, 30.0)
+
+    val closes = candles.map { it.close }
+    val bbw = MutableList<Double?>(n) { null }
+    val firstValidBbw = basisLen - 1
+
+    for (i in firstValidBbw until n) {
+      var sum = 0.0
+      for (j in (i - basisLen + 1)..i) sum += closes[j]
+      val mean = sum / basisLen
+      var varianceSum = 0.0
+      for (j in (i - basisLen + 1)..i) {
+        val diff = closes[j] - mean
+        varianceSum += diff * diff
+      }
+      val stdDev = sqrt(varianceSum / basisLen)
+      bbw[i] = if (abs(mean) > 1e-12) (2.0 * stdDev) / mean else 0.0
+    }
+
+    val bbwp = MutableList<Double?>(n) { null }
+    val extremeBars = MutableList<Int?>(n) { null }
+    val minPriorBars = min(8, max(2, n / 6))
+
+    for (i in (firstValidBbw + 1) until n) {
+      val currentBbw = bbw[i] ?: continue
+      val availablePrior = i - firstValidBbw
+      if (availablePrior < minPriorBars) continue
+      val effectiveLen = min(availablePrior, lookback)
+      var countLe = 0
+      for (offset in 1..effectiveLen) {
+        val prevBbw = bbw[i - offset] ?: continue
+        if (prevBbw <= currentBbw) {
+          countLe++
+        }
+      }
+      val pct = ((countLe.toDouble() / effectiveLen.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+      bbwp[i] = pct
+      extremeBars[i] = when {
+        pct >= highExtreme -> 1
+        pct <= lowExtreme -> -1
+        else -> null
+      }
+    }
+
+    return ComputedIndicator(
+      config = config,
+      series = listOf(
+        IndicatorSeries.VerticalBars(
+          name = "",
+          values = extremeBars,
+          highColorHex = 0xFFC00000,
+          lowColorHex = 0xFF0026D6,
+          alpha = 0.88f,
+        ),
+        IndicatorSeries.SpectrumLine(
+          name = "BBWP",
+          values = bbwp,
+          minValue = 0.0,
+          maxValue = 100.0,
+          strokeWidthDp = 1.55f,
+        ),
+      ),
+      referenceLevels = listOf(0.0, lowExtreme, 50.0, highExtreme, 100.0),
+      fixedRange = -4.0 to 106.0,
+    )
+  }
+
+  private fun calculateMfi(
+    highs: List<Double>,
+    lows: List<Double>,
+    closes: List<Double>,
+    volumes: List<Double>,
+    period: Int,
+  ): List<Double?> {
+    val n = closes.size
+    val out = MutableList<Double?>(n) { null }
+    if (n <= period) return out
+    val tp = DoubleArray(n) { i -> (highs[i] + lows[i] + closes[i]) / 3.0 }
+    val posMf = DoubleArray(n)
+    val negMf = DoubleArray(n)
+    for (i in 1 until n) {
+      val flow = tp[i] * max(volumes[i], 0.0)
+      when {
+        tp[i] > tp[i - 1] -> posMf[i] = flow
+        tp[i] < tp[i - 1] -> negMf[i] = flow
+      }
+    }
+    var posSum = 0.0
+    var negSum = 0.0
+    for (i in 1..period) {
+      posSum += posMf[i]
+      negSum += negMf[i]
+    }
+    out[period] = when {
+      negSum <= 1e-12 && posSum <= 1e-12 -> 50.0
+      negSum <= 1e-12 -> 100.0
+      else -> 100.0 - (100.0 / (1.0 + posSum / negSum))
+    }
+    for (i in (period + 1) until n) {
+      posSum += posMf[i] - posMf[i - period]
+      negSum += negMf[i] - negMf[i - period]
+      out[i] = when {
+        negSum <= 1e-12 && posSum <= 1e-12 -> 50.0
+        negSum <= 1e-12 -> 100.0
+        else -> 100.0 - (100.0 / (1.0 + posSum / negSum))
+      }
+    }
+    return out
   }
 
   private fun sma(values: List<Double>, period: Int): List<Double?> {

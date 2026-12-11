@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,21 +28,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.Addchart
 import androidx.compose.material.icons.rounded.CandlestickChart
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CropSquare
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.HorizontalRule
-import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.ShowChart
-import androidx.compose.material.icons.rounded.Straighten
-import androidx.compose.material.icons.rounded.Timeline
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -63,6 +58,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -72,17 +70,20 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.ChartAnchorPoint
 import com.example.data.model.ChartDrawing
 import com.example.data.model.ChartStyle
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.ComputedIndicator
 import com.example.data.model.DrawingTool
+import com.example.data.model.EmaSlotConfig
 import com.example.data.model.IndicatorConfig
 import com.example.data.model.IndicatorPlacement
 import com.example.data.model.IndicatorType
 import com.example.data.model.KlineCandle
 import com.example.data.model.MarketCoin
 import com.example.data.model.TimeframeUnit
+import com.example.data.model.TradingViewDrawingSettings
 import com.example.data.model.formatCompactVolume
 import com.example.data.model.formatNumericPrice
 import com.example.ui.screener.CoinAvatar
@@ -92,6 +93,7 @@ import com.example.ui.theme.RobotoMonoFontFamily
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun CoinChartScreen(
@@ -99,12 +101,15 @@ fun CoinChartScreen(
   candles: List<KlineCandle>,
   computedIndicators: List<ComputedIndicator>,
   allIndicators: List<IndicatorConfig>,
+  emaSlots: List<EmaSlotConfig> = emptyList(),
   quickTimeframes: List<ChartTimeframe>,
   customTimeframes: List<ChartTimeframe>,
   timeframe: ChartTimeframe,
   chartStyle: ChartStyle,
   activeDrawingTool: DrawingTool,
+  drawingSettings: TradingViewDrawingSettings,
   drawings: List<ChartDrawing>,
+  selectedDrawingId: String?,
   activeRuler: ChartDrawing?,
   isStarred: Boolean,
   isLoading: Boolean,
@@ -116,6 +121,11 @@ fun CoinChartScreen(
   onRefreshChart: () -> Unit,
   onAddIndicator: (IndicatorType) -> IndicatorConfig,
   onAddAoAdxCombined: () -> Unit,
+  onAddEmaSlot: () -> Unit = {},
+  onUpdateEmaSlotPeriod: (String, Int) -> Unit = { _, _ -> },
+  onUpdateEmaSlotColor: (String, Long) -> Unit = { _, _ -> },
+  onRemoveEmaSlot: (String) -> Unit = {},
+  onClearAllAddedIndicators: () -> Unit = {},
   onUpdateIndicator: (IndicatorConfig) -> Unit,
   onRemoveIndicator: (String) -> Unit,
   onToggleIndicatorVisibility: (String) -> Unit,
@@ -128,9 +138,17 @@ fun CoinChartScreen(
   onToggleQuickTimeframe: (ChartTimeframe) -> Unit,
   onSelectDrawingTool: (DrawingTool) -> Unit,
   onCreateDrawing: (ChartDrawing) -> Unit,
+  onUpdateDrawing: (ChartDrawing) -> Unit,
+  onSelectDrawing: (String?) -> Unit,
+  onDeleteSelectedDrawing: () -> Unit,
+  onToggleMagnetMode: () -> Unit,
+  onToggleStayInDrawingMode: () -> Unit,
+  onToggleDrawingsLocked: () -> Unit,
+  onToggleDrawingsHidden: () -> Unit,
   onUpdateRuler: (ChartDrawing?) -> Unit,
   onUndoDrawing: () -> Unit,
   onClearDrawings: () -> Unit,
+  onRotateToLandscape: () -> Unit = {},
 ) {
   BackHandler(onBack = onBackClick)
 
@@ -146,6 +164,16 @@ fun CoinChartScreen(
   var editingIndicator by remember { mutableStateOf<IndicatorConfig?>(null) }
   var paneToMountInto by remember { mutableStateOf<IndicatorConfig?>(null) }
   var paneSettingsChoices by remember { mutableStateOf<List<IndicatorConfig>>(emptyList()) }
+
+  var openFlyout by remember { mutableStateOf<RailFlyoutGroup?>(null) }
+  var flyoutAnchorBounds by remember { mutableStateOf(Rect.Zero) }
+  var rootBoundsInWindow by remember { mutableStateOf(Rect.Zero) }
+  var pendingTextAnchor by remember { mutableStateOf<ChartAnchorPoint?>(null) }
+  var editingTextDrawing by remember { mutableStateOf<ChartDrawing?>(null) }
+
+  val selectedDrawing = remember(drawings, selectedDrawingId) {
+    drawings.firstOrNull { it.id == selectedDrawingId }
+  }
 
   val inspectedCandle = remember(candles, inspectedGlobalIndex) {
     val idx = inspectedGlobalIndex
@@ -165,7 +193,8 @@ fun CoinChartScreen(
       modifier = Modifier
         .fillMaxSize()
         .background(marketColors.background)
-        .padding(innerPadding),
+        .padding(innerPadding)
+        .onGloballyPositioned { rootBoundsInWindow = it.boundsInWindow() },
       contentAlignment = Alignment.TopCenter,
     ) {
       Column(
@@ -234,29 +263,38 @@ fun CoinChartScreen(
             )
           }
 
+          val totalVisibleIndicators = allIndicators.count { it.visible } + emaSlots.size
           Row(
             modifier = Modifier
+              .height(34.dp)
               .clip(CircleShape)
               .background(marketColors.accentCyanTint)
               .border(1.dp, marketColors.accentCyan, CircleShape)
               .clickable { showIndicatorsSheet = true }
-              .padding(horizontal = 10.dp, vertical = 6.dp)
+              .padding(horizontal = 9.dp)
               .testTag("open_indicators_button"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
           ) {
             Icon(
               imageVector = Icons.Rounded.Addchart,
-              contentDescription = null,
+              contentDescription = stringResource(R.string.indicators_button),
               tint = marketColors.accentCyan,
-              modifier = Modifier.size(16.dp),
+              modifier = Modifier.size(15.dp),
             )
             Text(
-              text = "${stringResource(R.string.indicators_button)} (${allIndicators.count { it.visible }})",
+              text = "Ind. ($totalVisibleIndicators)",
               color = marketColors.accentCyan,
               fontFamily = InterFontFamily,
-              fontWeight = FontWeight.SemiBold,
+              fontWeight = FontWeight.Bold,
               fontSize = 11.5.sp,
+              maxLines = 1,
+            )
+            Icon(
+              imageVector = Icons.Rounded.KeyboardArrowDown,
+              contentDescription = null,
+              tint = marketColors.accentCyan,
+              modifier = Modifier.size(14.dp),
             )
           }
 
@@ -277,6 +315,26 @@ fun CoinChartScreen(
               contentDescription = stringResource(R.string.cd_star_row),
               tint = if (isStarred) marketColors.starGold else marketColors.textSecondary,
               modifier = Modifier.size(17.dp),
+            )
+          }
+
+          Spacer(modifier = Modifier.width(4.dp))
+
+          Box(
+            modifier = Modifier
+              .size(34.dp)
+              .clip(CircleShape)
+              .background(marketColors.tabSurface)
+              .border(1.dp, marketColors.border, CircleShape)
+              .clickable { onRotateToLandscape() }
+              .testTag("rotate_to_landscape_button"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.ScreenRotation,
+              contentDescription = stringResource(R.string.cd_rotate_landscape),
+              tint = marketColors.accentCyan,
+              modifier = Modifier.size(16.dp),
             )
           }
 
@@ -431,7 +489,7 @@ fun CoinChartScreen(
               icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
               contentDescription = "Mover atrás",
               onClick = {
-                val maxOffset = (candles.size - visibleCount).coerceAtLeast(0)
+                val maxOffset = (candles.size - 5).coerceAtLeast(0)
                 panOffsetFromEnd = (panOffsetFromEnd + 12).coerceAtMost(maxOffset)
               },
             )
@@ -439,7 +497,8 @@ fun CoinChartScreen(
               icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
               contentDescription = "Mover adelante",
               onClick = {
-                panOffsetFromEnd = (panOffsetFromEnd - 12).coerceAtLeast(0)
+                val minOffset = -(visibleCount - 3).coerceAtLeast(12)
+                panOffsetFromEnd = (panOffsetFromEnd - 12).coerceAtLeast(minOffset)
               },
             )
             MiniNavIcon(
@@ -463,131 +522,227 @@ fun CoinChartScreen(
 
         HorizontalDivider(color = marketColors.divider, thickness = 1.dp)
 
-        // Drawing Tools & Ruler Bar
-        DrawingToolsToolbar(
-          activeTool = activeDrawingTool,
-          drawingCount = drawings.size,
-          hasActiveRuler = activeRuler != null,
-          onSelectTool = onSelectDrawingTool,
-          onUndo = onUndoDrawing,
-          onClear = onClearDrawings,
-        )
-
-        HorizontalDivider(color = marketColors.divider, thickness = 1.dp)
-
-        // Multi-Pane Modifiable Chart Canvas
-        Box(
+        // TradingView Left Drawing Rail + Multi-Pane Modifiable Chart Canvas
+        Row(
           modifier = Modifier
             .fillMaxWidth()
-            .weight(1f)
-            .testTag("coin_chart_canvas_container"),
-          contentAlignment = Alignment.Center,
+            .weight(1f),
         ) {
-          when {
-            isLoading && candles.isEmpty() -> {
-              CircularProgressIndicator(color = marketColors.accentCyan)
-            }
+          TradingViewDrawingRail(
+            activeTool = activeDrawingTool,
+            settings = drawingSettings,
+            drawingCount = drawings.size,
+            hasSelectedDrawing = selectedDrawing != null,
+            hasActiveRuler = activeRuler != null,
+            openFlyout = openFlyout,
+            compact = false,
+            onSelectTool = { tool ->
+              openFlyout = null
+              onSelectDrawingTool(tool)
+            },
+            onOpenFlyout = { group, bounds ->
+              if (openFlyout == group) {
+                openFlyout = null
+              } else {
+                flyoutAnchorBounds = bounds
+                openFlyout = group
+              }
+            },
+            onToggleMagnet = onToggleMagnetMode,
+            onToggleStayInDrawingMode = onToggleStayInDrawingMode,
+            onToggleLocked = onToggleDrawingsLocked,
+            onToggleHidden = onToggleDrawingsHidden,
+            onDeleteSelected = onDeleteSelectedDrawing,
+            onClearAll = onClearDrawings,
+          )
 
-            errorMessage != null && candles.isEmpty() -> {
-              Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(24.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.CloudOff,
-                  contentDescription = null,
-                  tint = marketColors.textSecondary,
-                  modifier = Modifier.size(40.dp),
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                  text = stringResource(R.string.error_chart_title),
-                  color = marketColors.textPrimary,
-                  fontFamily = InterFontFamily,
-                  fontWeight = FontWeight.SemiBold,
-                  fontSize = 15.sp,
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                  onClick = onRefreshChart,
-                  colors = ButtonDefaults.buttonColors(
-                    containerColor = marketColors.accentCyan,
-                    contentColor = marketColors.headerBackground,
-                  ),
+          Box(
+            modifier = Modifier
+              .width(1.dp)
+              .fillMaxHeight()
+              .background(marketColors.divider),
+          )
+
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxHeight()
+              .testTag("coin_chart_canvas_container"),
+            contentAlignment = Alignment.Center,
+          ) {
+            when {
+              isLoading && candles.isEmpty() -> {
+                CircularProgressIndicator(color = marketColors.accentCyan)
+              }
+
+              errorMessage != null && candles.isEmpty() -> {
+                Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center,
+                  modifier = Modifier.padding(24.dp),
                 ) {
-                  Text(
-                    text = stringResource(R.string.retry),
-                    fontFamily = InterFontFamily,
-                    fontWeight = FontWeight.Bold,
+                  Icon(
+                    imageVector = Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    tint = marketColors.textSecondary,
+                    modifier = Modifier.size(40.dp),
                   )
+                  Spacer(modifier = Modifier.height(10.dp))
+                  Text(
+                    text = stringResource(R.string.error_chart_title),
+                    color = marketColors.textPrimary,
+                    fontFamily = InterFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                  )
+                  Spacer(modifier = Modifier.height(12.dp))
+                  Button(
+                    onClick = onRefreshChart,
+                    colors = ButtonDefaults.buttonColors(
+                      containerColor = marketColors.accentCyan,
+                      contentColor = marketColors.headerBackground,
+                    ),
+                  ) {
+                    Text(
+                      text = stringResource(R.string.retry),
+                      fontFamily = InterFontFamily,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
                 }
+              }
+
+              else -> {
+                MultiPaneTradingChart(
+                  candles = candles,
+                  computedIndicators = computedIndicators,
+                  timeframe = timeframe,
+                  chartStyle = chartStyle,
+                  visibleCount = visibleCount,
+                  panOffsetFromEnd = panOffsetFromEnd,
+                  priceZoomScale = priceZoomScale,
+                  pricePanFraction = pricePanFraction,
+                  inspectedGlobalIndex = inspectedGlobalIndex,
+                  activeDrawingTool = activeDrawingTool,
+                  drawingSettings = drawingSettings,
+                  drawings = drawings,
+                  selectedDrawingId = selectedDrawingId,
+                  activeRuler = activeRuler,
+                  onVisibleCountChange = { next ->
+                    visibleCount = next.coerceIn(5, candles.size.coerceAtLeast(20))
+                  },
+                  onPanOffsetChange = { next ->
+                    val minOffset = -(visibleCount - 3).coerceAtLeast(12)
+                    val maxOffset = (candles.size - 5).coerceAtLeast(0)
+                    panOffsetFromEnd = next.coerceIn(minOffset, maxOffset)
+                  },
+                  onPriceZoomChange = { next ->
+                    priceZoomScale = next.coerceIn(0.35f, 15f)
+                  },
+                  onPricePanChange = { next ->
+                    pricePanFraction = next.coerceIn(-2.5f, 2.5f)
+                  },
+                  onResetPriceView = {
+                    priceZoomScale = 1f
+                    pricePanFraction = 0f
+                  },
+                  onInspectIndexChange = { inspectedGlobalIndex = it },
+                  onCreateDrawing = onCreateDrawing,
+                  onUpdateDrawing = onUpdateDrawing,
+                  onSelectDrawing = onSelectDrawing,
+                  onRequestTextAnnotation = { anchor -> pendingTextAnchor = anchor },
+                  onUpdateRuler = onUpdateRuler,
+                  onMoveIndicator = onMoveIndicator,
+                  onChangePlacement = onChangeIndicatorPlacement,
+                  onRequestMountIntoPane = { targetPanePrimary ->
+                    paneToMountInto = targetPanePrimary
+                  },
+                  onUnmountPane = { configs ->
+                    configs.forEach { onUnmountIndicator(it.id) }
+                  },
+                  onEditIndicator = { editingIndicator = it },
+                  onOpenPaneSettings = { configs ->
+                    if (configs.size == 1) {
+                      editingIndicator = configs.first()
+                    } else if (configs.isNotEmpty()) {
+                      paneSettingsChoices = configs
+                    }
+                  },
+                  onRemoveIndicator = onRemoveIndicator,
+                  modifier = Modifier.fillMaxSize(),
+                )
               }
             }
 
-            else -> {
-              MultiPaneTradingChart(
-                candles = candles,
-                computedIndicators = computedIndicators,
-                timeframe = timeframe,
-                chartStyle = chartStyle,
-                visibleCount = visibleCount,
-                panOffsetFromEnd = panOffsetFromEnd,
-                priceZoomScale = priceZoomScale,
-                pricePanFraction = pricePanFraction,
-                inspectedGlobalIndex = inspectedGlobalIndex,
-                activeDrawingTool = activeDrawingTool,
-                drawings = drawings,
-                activeRuler = activeRuler,
-                onVisibleCountChange = { next ->
-                  visibleCount = next.coerceIn(5, candles.size.coerceAtLeast(20))
-                },
-                onPanOffsetChange = { next ->
-                  val maxOffset = (candles.size - visibleCount).coerceAtLeast(0)
-                  panOffsetFromEnd = next.coerceIn(0, maxOffset)
-                },
-                onPriceZoomChange = { next ->
-                  priceZoomScale = next.coerceIn(0.35f, 15f)
-                },
-                onPricePanChange = { next ->
-                  pricePanFraction = next.coerceIn(-2.5f, 2.5f)
-                },
-                onResetPriceView = {
-                  priceZoomScale = 1f
-                  pricePanFraction = 0f
-                },
-                onInspectIndexChange = { inspectedGlobalIndex = it },
-                onCreateDrawing = onCreateDrawing,
-                onUpdateRuler = onUpdateRuler,
-                onMoveIndicator = onMoveIndicator,
-                onChangePlacement = onChangeIndicatorPlacement,
-                onRequestMountIntoPane = { targetPanePrimary ->
-                  paneToMountInto = targetPanePrimary
-                },
-                onUnmountPane = { configs ->
-                  configs.forEach { onUnmountIndicator(it.id) }
-                },
-                onEditIndicator = { editingIndicator = it },
-                onOpenPaneSettings = { configs ->
-                  if (configs.size == 1) {
-                    editingIndicator = configs.first()
-                  } else if (configs.isNotEmpty()) {
-                    paneSettingsChoices = configs
-                  }
-                },
-                onRemoveIndicator = onRemoveIndicator,
-                modifier = Modifier.fillMaxSize(),
+            if (selectedDrawing != null && !drawingSettings.drawingsHidden) {
+              SelectedDrawingFloatingBar(
+                drawing = selectedDrawing,
+                onUpdateDrawing = onUpdateDrawing,
+                onEditText = { editingTextDrawing = selectedDrawing },
+                onDelete = onDeleteSelectedDrawing,
+                onDeselect = { onSelectDrawing(null) },
+                modifier = Modifier
+                  .align(Alignment.BottomCenter)
+                  .padding(start = 6.dp, end = 6.dp, bottom = 24.dp),
               )
             }
           }
         }
       }
+
+      val activeFlyout = openFlyout
+      if (activeFlyout != null) {
+        TradingViewFlyoutOverlay(
+          group = activeFlyout,
+          anchorBoundsInWindow = flyoutAnchorBounds,
+          rootBoundsInWindow = rootBoundsInWindow,
+          activeTool = activeDrawingTool,
+          drawingCount = drawings.size,
+          hasSelectedDrawing = selectedDrawing != null,
+          onSelectTool = onSelectDrawingTool,
+          onDeleteSelected = onDeleteSelectedDrawing,
+          onUndo = onUndoDrawing,
+          onClearAll = onClearDrawings,
+          onDismiss = { openFlyout = null },
+        )
+      }
     }
+  }
+
+  val textAnchor = pendingTextAnchor
+  val textEditTarget = editingTextDrawing
+  if (textAnchor != null || textEditTarget != null) {
+    ChartTextAnnotationDialog(
+      initialText = textEditTarget?.text.orEmpty(),
+      onConfirm = { text ->
+        if (textEditTarget != null) {
+          onUpdateDrawing(textEditTarget.copy(text = text))
+        } else if (textAnchor != null) {
+          onCreateDrawing(
+            ChartDrawing(
+              id = UUID.randomUUID().toString().take(8),
+              tool = DrawingTool.TEXT,
+              start = textAnchor,
+              end = textAnchor,
+              colorHex = 0xFF2CC5D3,
+              text = text,
+            ),
+          )
+        }
+        pendingTextAnchor = null
+        editingTextDrawing = null
+      },
+      onDismiss = {
+        pendingTextAnchor = null
+        editingTextDrawing = null
+      },
+    )
   }
 
   ChartModalsHost(
     timeframe = timeframe,
     allIndicators = allIndicators,
+    emaSlots = emaSlots,
     quickTimeframes = quickTimeframes,
     customTimeframes = customTimeframes,
     showIndicatorsSheet = showIndicatorsSheet,
@@ -603,6 +758,11 @@ fun CoinChartScreen(
     onSelectTimeframe = onSelectTimeframe,
     onAddIndicator = onAddIndicator,
     onAddAoAdxCombined = onAddAoAdxCombined,
+    onAddEmaSlot = onAddEmaSlot,
+    onUpdateEmaSlotPeriod = onUpdateEmaSlotPeriod,
+    onUpdateEmaSlotColor = onUpdateEmaSlotColor,
+    onRemoveEmaSlot = onRemoveEmaSlot,
+    onClearAllAddedIndicators = onClearAllAddedIndicators,
     onUpdateIndicator = onUpdateIndicator,
     onRemoveIndicator = onRemoveIndicator,
     onToggleIndicatorVisibility = onToggleIndicatorVisibility,
@@ -620,6 +780,7 @@ fun CoinChartScreen(
 internal fun ChartModalsHost(
   timeframe: ChartTimeframe,
   allIndicators: List<IndicatorConfig>,
+  emaSlots: List<EmaSlotConfig> = emptyList(),
   quickTimeframes: List<ChartTimeframe>,
   customTimeframes: List<ChartTimeframe>,
   showIndicatorsSheet: Boolean,
@@ -635,6 +796,11 @@ internal fun ChartModalsHost(
   onSelectTimeframe: (ChartTimeframe) -> Unit,
   onAddIndicator: (IndicatorType) -> IndicatorConfig,
   onAddAoAdxCombined: () -> Unit,
+  onAddEmaSlot: () -> Unit = {},
+  onUpdateEmaSlotPeriod: (String, Int) -> Unit = { _, _ -> },
+  onUpdateEmaSlotColor: (String, Long) -> Unit = { _, _ -> },
+  onRemoveEmaSlot: (String) -> Unit = {},
+  onClearAllAddedIndicators: () -> Unit = {},
   onUpdateIndicator: (IndicatorConfig) -> Unit,
   onRemoveIndicator: (String) -> Unit,
   onToggleIndicatorVisibility: (String) -> Unit,
@@ -649,9 +815,19 @@ internal fun ChartModalsHost(
   if (showIndicatorsSheet) {
     IndicatorsManagerSheet(
       activeIndicators = allIndicators,
+      emaSlots = emaSlots,
+      onAddEmaSlot = onAddEmaSlot,
+      onUpdateEmaSlotPeriod = onUpdateEmaSlotPeriod,
+      onUpdateEmaSlotColor = onUpdateEmaSlotColor,
+      onRemoveEmaSlot = onRemoveEmaSlot,
+      onClearAllAddedIndicators = onClearAllAddedIndicators,
       onAddIndicator = { type ->
-        val created = onAddIndicator(type)
-        onEditIndicator(created)
+        if (type == IndicatorType.EMA) {
+          onAddEmaSlot()
+        } else {
+          val created = onAddIndicator(type)
+          onEditIndicator(created)
+        }
       },
       onAddAoAdxCombined = onAddAoAdxCombined,
       onToggleVisibility = onToggleIndicatorVisibility,
@@ -728,125 +904,6 @@ internal fun ChartModalsHost(
   }
 }
 
-@Composable
-private fun DrawingToolsToolbar(
-  activeTool: DrawingTool,
-  drawingCount: Int,
-  hasActiveRuler: Boolean,
-  onSelectTool: (DrawingTool) -> Unit,
-  onUndo: () -> Unit,
-  onClear: () -> Unit,
-) {
-  val marketColors = LocalMarketColors.current
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .background(marketColors.background)
-      .horizontalScroll(rememberScrollState())
-      .padding(horizontal = 8.dp, vertical = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(5.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    DrawingTool.entries.forEach { tool ->
-      val selected = tool == activeTool
-      val icon = drawingToolIcon(tool)
-      val bgColor = if (selected) marketColors.accentCyanTint else marketColors.tabSurface
-      val borderColor = if (selected) marketColors.accentCyan else marketColors.border
-      val contentColor = if (selected) marketColors.accentCyan else marketColors.textSecondary
-
-      Row(
-        modifier = Modifier
-          .clip(CircleShape)
-          .background(bgColor)
-          .border(1.dp, borderColor, CircleShape)
-          .clickable { onSelectTool(tool) }
-          .padding(horizontal = 9.dp, vertical = 4.dp)
-          .testTag("tool_${tool.name.lowercase()}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = tool.labelEs,
-          tint = contentColor,
-          modifier = Modifier.size(13.dp),
-        )
-        Text(
-          text = tool.labelEs,
-          color = contentColor,
-          fontFamily = InterFontFamily,
-          fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-          fontSize = 11.sp,
-          maxLines = 1,
-        )
-      }
-    }
-
-    if (drawingCount > 0 || hasActiveRuler) {
-      Row(
-        modifier = Modifier
-          .clip(CircleShape)
-          .background(marketColors.tabSurface)
-          .border(1.dp, marketColors.border, CircleShape)
-          .clickable { onUndo() }
-          .padding(horizontal = 8.dp, vertical = 4.dp)
-          .testTag("drawing_undo_button"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-      ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.Undo,
-          contentDescription = "Deshacer trazo",
-          tint = marketColors.textPrimary,
-          modifier = Modifier.size(13.dp),
-        )
-        Text(
-          text = "Deshacer",
-          color = marketColors.textPrimary,
-          fontFamily = InterFontFamily,
-          fontSize = 11.sp,
-        )
-      }
-
-      Row(
-        modifier = Modifier
-          .clip(CircleShape)
-          .background(marketColors.lossPill.copy(alpha = 0.16f))
-          .border(1.dp, marketColors.lossPill.copy(alpha = 0.55f), CircleShape)
-          .clickable { onClear() }
-          .padding(horizontal = 8.dp, vertical = 4.dp)
-          .testTag("drawing_clear_button"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.DeleteSweep,
-          contentDescription = "Limpiar trazos",
-          tint = marketColors.lossPill,
-          modifier = Modifier.size(13.dp),
-        )
-        Text(
-          text = if (drawingCount > 0) "Limpiar ($drawingCount)" else "Limpiar",
-          color = marketColors.lossPill,
-          fontFamily = InterFontFamily,
-          fontSize = 11.sp,
-        )
-      }
-    }
-  }
-}
-
-internal fun drawingToolIcon(tool: DrawingTool): androidx.compose.ui.graphics.vector.ImageVector {
-  return when (tool) {
-    DrawingTool.PAN -> Icons.Rounded.OpenWith
-    DrawingTool.ZOOM -> Icons.Rounded.ZoomIn
-    DrawingTool.RULER -> Icons.Rounded.Straighten
-    DrawingTool.TREND_LINE -> Icons.Rounded.Timeline
-    DrawingTool.HORIZONTAL_LINE -> Icons.Rounded.HorizontalRule
-    DrawingTool.RAY -> Icons.Rounded.TrendingUp
-    DrawingTool.RECTANGLE -> Icons.Rounded.CropSquare
-  }
-}
 
 @Composable
 internal fun OhlcItem(
